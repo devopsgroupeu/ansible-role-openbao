@@ -1264,7 +1264,8 @@ restarts or reloads anything.
 ## KV and Kubernetes auth
 
 These checks run in the `kv_kubernetes` stage (`tasks/kv_kubernetes.yml`),
-after init, unseal and the rolling restart, on the first started node.
+after init, unseal and the rolling restart, from the first started node
+against the active node.
 
 ### No token for the KV and Kubernetes auth configuration.
 

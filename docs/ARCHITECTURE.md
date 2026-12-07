@@ -94,7 +94,7 @@ restart.
 | 6 | `service.yml`, then flush handlers | `service` | not `openbao_config_only` |
 | 7 | `init_unseal.yml` | `init_unseal` | not config-only and `openbao_service_state: started` |
 | 8 | `restart.yml` | `restart` | not config-only and `openbao_service_state: started` |
-| 9 | `kv_kubernetes.yml` (with `kv_seed.yml`, `api_request.yml`) | `kv_kubernetes` | not config-only, not check mode, `openbao_service_state: started`, and `openbao_kv_enabled` or `openbao_kubernetes_auth_enabled`; on the first started node only |
+| 9 | `kv_kubernetes.yml` (with `kv_seed.yml`, `api_request.yml`) | `kv_kubernetes` | not config-only, not check mode, `openbao_service_state: started`, and `openbao_kv_enabled` or `openbao_kubernetes_auth_enabled`; sent from the first started node to the active node |
 
 ```mermaid
 sequenceDiagram
@@ -157,8 +157,9 @@ sequenceDiagram
   use the root token, so revoking it after bootstrap does not break later
   runs; only the optional `kv_kubernetes` stage needs a token
   (`openbao_config_token`, or the root token while that is empty).
-- The `kv_kubernetes` stage talks to the API with `uri` and `no_log`, one
-  request at a time (`api_request.yml`): KV version 2, the Kubernetes auth
+- The `kv_kubernetes` stage talks to the API of the active node (its
+  `leader_address` from `sys/leader`) with `uri` and `no_log`, one request at
+  a time (`api_request.yml`): KV version 2, the Kubernetes auth
   method and config, the External Secrets policy and role, then the seed
   entries. Each write follows a read and runs only when the state differs.
   Seeding writes only missing keys, with check-and-set on the version read.

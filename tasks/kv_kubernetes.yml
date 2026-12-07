@@ -1,10 +1,10 @@
 ---
 # ==============================================================================
 # KV version 2, the Kubernetes auth method, the read policy and role for the
-# External Secrets Operator, and KV seeding, through the HTTP API on the first
-# started node (api_request.yml). Included by main.yml after init, unseal and
-# the rolling restart, when openbao_kv_enabled or
-# openbao_kubernetes_auth_enabled is true. Every write follows a read and
+# External Secrets Operator, and KV seeding, through the HTTP API of the
+# active node, from the first started node (api_request.yml). Included by
+# main.yml after init, unseal and the rolling restart, when
+# openbao_kv_enabled or openbao_kubernetes_auth_enabled is true. Every write follows a read and
 # runs only when the stored state differs, so a second run reports no
 # change. A mount path used by another engine or auth method is refused,
 # never converted. The token is openbao_config_token, or the root token from
@@ -78,6 +78,26 @@
           shown). Strip the trailing newline (for example from a file lookup)
           and re-run.
         quiet: true
+      tags: kv_kubernetes
+
+    # Every request goes to the active node, so a read right after a write
+    # never sees an older state on a standby.
+    - name: Read the active node address
+      ansible.builtin.uri:
+        url: "{{ __openbao_api_addr }}/v1/sys/leader"
+        validate_certs: true
+        ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+        status_code: 200
+      register: __openbao_cfg_leader
+      until: __openbao_cfg_leader is succeeded and __openbao_cfg_leader['json']['leader_address'] | default('') | length > 0
+      retries: 12
+      delay: 5
+      check_mode: false
+      tags: kv_kubernetes
+
+    - name: Record the active node address
+      ansible.builtin.set_fact:
+        __openbao_cfg_addr: "{{ __openbao_cfg_leader['json']['leader_address'] }}"
       tags: kv_kubernetes
 
     # ---------------------------------------------------------------------------

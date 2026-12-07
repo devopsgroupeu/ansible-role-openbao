@@ -299,10 +299,10 @@ only for a listener port below 1024). No `LimitNOFILE`, `LimitMEMLOCK` or
 
 ## KV and Kubernetes auth (External Secrets)
 
-Post-init configuration through the HTTP API (`tasks/kv_kubernetes.yml`, tag
-`kv_kubernetes`), on the first started node after init, unseal and the rolling
-restart, and only when `openbao_kv_enabled` or
-`openbao_kubernetes_auth_enabled` is true. Every write follows a read and runs
+Post-init configuration through the HTTP API of the active node
+(`tasks/kv_kubernetes.yml`, tag `kv_kubernetes`), sent from the first started
+node after init, unseal and the rolling restart, and only when
+`openbao_kv_enabled` or `openbao_kubernetes_auth_enabled` is true. Every write follows a read and runs
 only when the stored state differs, so a second run reports no change. A
 mount path held by another engine or auth method is refused, never
 converted. Check mode skips this stage. The token and the seed values never
