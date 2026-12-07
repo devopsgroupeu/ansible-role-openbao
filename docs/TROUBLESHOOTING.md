@@ -21,6 +21,7 @@ printed for one host, and every host of the play fails with it.
 - [Init and unseal](#init-and-unseal)
 - [Rolling restart](#rolling-restart)
 - [Cluster operations](#cluster-operations)
+- [KV and Kubernetes auth](#kv-and-kubernetes-auth)
 - [Useful commands](#useful-commands)
 
 ---
@@ -363,6 +364,52 @@ empty password are not protected.
 Ansible Vault password file (for example
 `openssl rand -base64 32 > ~/.openbao-vault-pass && chmod 0600 ~/.openbao-vault-pass`),
 or set `openbao_init_encrypt_output: false` to accept a plain-text init file.
+
+### Invalid KV or Kubernetes auth name.
+
+**Symptom:** the run stops in "Validate the KV and Kubernetes auth names".
+
+**Cause:** `openbao_kv_mount_path`, `openbao_kubernetes_auth_mount_path`,
+`openbao_eso_policy_name` or `openbao_eso_role_name` is empty or is not one
+path segment (it holds a slash or another character outside letters, digits,
+`_`, `.` and `-`). These names become API paths.
+
+**Fix:** use a plain name such as `secret`, `kubernetes`, `eso-read` or `eso`.
+
+### Invalid Kubernetes auth settings.
+
+**Symptom:** the run stops in "Validate the Kubernetes auth settings".
+
+**Cause:** `openbao_kubernetes_auth_enabled` is true, but
+`openbao_kubernetes_host` is not an `https://` URL, `openbao_kubernetes_ca_cert`
+holds no PEM certificate, a service account name or namespace list is empty
+or has an empty entry, or `openbao_eso_token_ttl` is not a positive number of
+seconds.
+
+**Fix:** set the API URL of the cluster (for example
+`https://10.0.0.10:6443`) and its CA (on RKE2 `/var/lib/rancher/rke2/server/tls/server-ca.crt`),
+and check the `openbao_eso_*` lists.
+
+### openbao_kv_seed needs openbao_kv_enabled.
+
+**Symptom:** the run stops in "Validate that a KV seed has a KV mount".
+
+**Cause:** `openbao_kv_seed` has entries but `openbao_kv_enabled` is false, so
+there is no KV mount the role manages to write them into.
+
+**Fix:** set `openbao_kv_enabled: true`, or leave `openbao_kv_seed` empty.
+
+### Invalid openbao_kv_seed.
+
+**Symptom:** the run stops in "Validate openbao_kv_seed". The message names
+the entry paths, never the values.
+
+**Cause:** an entry path is not segments of letters, digits, `_`, `.` or `-`
+separated by `/` (no leading, trailing or double slash), or an entry is not a
+non-empty map of keys and values.
+
+**Fix:** write each entry as `<path>: {<key>: <value>, ...}`, for example
+`platform/grafana: {admin_password: "{{ vault_grafana_admin_password }}"}`.
 
 ---
 
@@ -1211,6 +1258,87 @@ once: the service user and the binary do not exist before the first real run.
 **Fix:** run the role once for real. On a converged host `--check --diff`
 reports pending file and package changes and never initializes, unseals,
 restarts or reloads anything.
+
+---
+
+## KV and Kubernetes auth
+
+These checks run in the `kv_kubernetes` stage (`tasks/kv_kubernetes.yml`),
+after init, unseal and the rolling restart, on the first started node.
+
+### No token for the KV and Kubernetes auth configuration.
+
+**Symptom:** the run stops in "Assert a token is available for the API
+configuration".
+
+**Cause:** `openbao_config_token` is empty and there is no init file at
+`openbao_init_output_path` on the controller, so the role has no root token
+to fall back to (for example a CI runner without the persisted init file).
+
+**Fix:** set `openbao_config_token` from Ansible Vault, or point
+`openbao_init_output_path` at the init file of this cluster.
+
+### Unusable token for the KV and Kubernetes auth configuration.
+
+**Symptom:** the run stops in "Assert the configuration token is one
+non-empty line".
+
+**Cause:** the token is empty (an init file without `root_token`) or contains
+a line break, often the trailing newline of a file lookup.
+
+**Fix:** strip the value (`| trim`) or set `openbao_config_token`.
+
+### OpenBao API request failed.
+
+**Symptom:** the run stops in "Assert the OpenBao API request succeeded"; the
+message names the method, the path, the status and OpenBao's errors. The
+request itself is hidden (`no_log`), because it carries the token and may
+carry seed values.
+
+**Cause:** 403: the token was revoked (the root token after the documented
+post-role workflow) or lacks a capability on the path. 503: the cluster is
+sealed or has no leader. 400 on `auth/<mount>/config`: the CA is not valid
+PEM. 400 with `check-and-set parameter did not match` on a KV entry: someone
+wrote the entry between the role's read and write.
+
+**Fix:** set `openbao_config_token` to a token with the needed rights; unseal
+the cluster (re-run the role or the unseal job); fix the CA; re-run for a
+check-and-set conflict.
+
+### The KV mount path is used by another secrets engine.
+
+**Symptom:** the run stops in "Assert the KV mount path is free or holds KV
+version 2".
+
+**Cause:** `openbao_kv_mount_path` is already mounted with another engine, or
+with KV version 1. The role never converts or replaces an engine, because
+that can lose data.
+
+**Fix:** choose another `openbao_kv_mount_path`, or upgrade the mount by hand
+(`bao kv enable-versioning <path>`) and re-run.
+
+### The Kubernetes auth mount path is used by another auth method.
+
+**Symptom:** the run stops in "Assert the Kubernetes auth mount path is free
+or holds Kubernetes auth".
+
+**Cause:** `openbao_kubernetes_auth_mount_path` is already used by another
+auth method.
+
+**Fix:** choose another `openbao_kubernetes_auth_mount_path`, or disable that
+method by hand if it is no longer used.
+
+### A seeded value did not change
+
+**Symptom:** you changed a value in `openbao_kv_seed`, the run reports no
+change and the entry keeps the old value.
+
+**Cause:** by design. Seeding writes only keys that the entry does not hold
+yet, so values changed in OpenBao (by an operator or a rotation) are never
+overwritten by the inventory.
+
+**Fix:** change the value in OpenBao (`bao kv patch -mount=<mount> <path>
+<key>=<value>`), or delete the key there and re-run the role to seed it again.
 
 ---
 

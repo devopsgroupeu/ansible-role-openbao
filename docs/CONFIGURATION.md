@@ -1,13 +1,14 @@
 # Configuration Reference
 
-Full variable reference for the OpenBao role: all 113 variables, in the order
+Full variable reference for the OpenBao role: all 126 variables, in the order
 and sections of [`defaults/main.yml`](../defaults/main.yml). Every variable is
 validated by [`meta/argument_specs.yml`](../meta/argument_specs.yml) (1:1 with
 the defaults) and, before anything is installed, by the fail-closed checks of
 `tasks/validate.yml`; each failure message is explained in
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Every public variable is prefixed
 `openbao_`. Variables marked **Secret** have an empty default and must come
-from Ansible Vault; the role writes them only to `openbao.env`.
+from Ansible Vault; the role writes the seal secrets only to `openbao.env`,
+and sends the configuration token and the KV seed only in API requests.
 
 ---
 
@@ -24,6 +25,7 @@ from Ansible Vault; the role writes them only to `openbao.env`.
 - [Audit](#audit)
 - [systemd / permissions](#systemd--permissions)
 - [Service control](#service-control)
+- [KV and Kubernetes auth (External Secrets)](#kv-and-kubernetes-auth-external-secrets)
 - [Notes](#notes)
 
 ---
@@ -295,13 +297,42 @@ only for a listener port below 1024). No `LimitNOFILE`, `LimitMEMLOCK` or
 
 ---
 
+## KV and Kubernetes auth (External Secrets)
+
+Post-init configuration through the HTTP API (`tasks/kv_kubernetes.yml`, tag
+`kv_kubernetes`), on the first started node after init, unseal and the rolling
+restart, and only when `openbao_kv_enabled` or
+`openbao_kubernetes_auth_enabled` is true. Every write follows a read and runs
+only when the stored state differs, so a second run reports no change. A
+mount path held by another engine or auth method is refused, never
+converted. Check mode skips this stage. The token and the seed values never
+appear in the output, also not with `-vvv`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `openbao_config_token` | `""` | **Secret.** Token for this stage, sent as `X-Vault-Token`. It needs to manage `sys/mounts`, `sys/auth`, `sys/policies/acl`, the auth mount and the KV mount. Empty = the root token from the init file at `openbao_init_output_path` (decrypted in memory with `openbao_init_encrypt_password_file`, cleared from the host variables at the end of the stage). Set it once the root token is revoked. |
+| `openbao_kv_enabled` | `false` | Mount KV version 2 at `openbao_kv_mount_path`. |
+| `openbao_kv_mount_path` | `"secret"` | Mount path of the KV version 2 engine, one path segment. |
+| `openbao_kv_seed` | `{}` | **Secret.** Entries to seed: entry path (relative to the mount, segments separated by `/`) to a map of keys and values, for example `{platform/grafana: {admin_password: ...}}`. Only missing keys are written: an entry that holds a key keeps its value, even when the seed value differs. A write keeps every stored key and uses check-and-set on the version that was read. A deleted latest version counts as missing. Needs `openbao_kv_enabled`. |
+| `openbao_kubernetes_auth_enabled` | `false` | Enable the Kubernetes auth method at `openbao_kubernetes_auth_mount_path`, write its config, the read policy and the role. |
+| `openbao_kubernetes_auth_mount_path` | `"kubernetes"` | Mount path of the Kubernetes auth method, one path segment. |
+| `openbao_kubernetes_host` | `""` | `https://` URL of the Kubernetes API that OpenBao calls for the TokenReview. Required with `openbao_kubernetes_auth_enabled`. No reviewer JWT is set, so each client's own JWT calls the TokenReview API: bind its service account to `system:auth-delegator`. |
+| `openbao_kubernetes_ca_cert` | `""` | PEM CA certificate of that API. Required with `openbao_kubernetes_auth_enabled`. |
+| `openbao_eso_policy_name` | `"eso-read"` | Name of the read policy: `read` on `<kv mount>/data/*`, `read` and `list` on `<kv mount>/metadata/*`. |
+| `openbao_eso_role_name` | `"eso"` | Name of the Kubernetes auth role for the External Secrets Operator. |
+| `openbao_eso_service_account_names` | `["external-secrets"]` | Service account names bound to the role. |
+| `openbao_eso_service_account_namespaces` | `["external-secrets"]` | Namespaces of those service accounts. |
+| `openbao_eso_token_ttl` | `3600` | Lifetime in seconds of the tokens the role issues. |
+
+---
+
 ## Notes
 
 - **`become: true` at the play level.** The role sets no per-task `become`.
   Controller-side tasks (init file, password file) run on `localhost` with
   `become: false`, as the user who runs `ansible-playbook`.
 - **Validation runs before anything is installed.** The argument specs check
-  types and choices, then `tasks/validate.yml` checks 26 rules (formats,
+  types and choices, then `tasks/validate.yml` checks 30 rules (formats,
   cross-variable rules, required inputs per seal, fail-closed preconditions),
   also under `--tags`. With `rolespec_validate: false` the `validate.yml`
   checks still apply.
@@ -337,6 +368,9 @@ only for a listener port below 1024). No `LimitNOFILE`, `LimitMEMLOCK` or
   | `awskms` | `openbao_seal_awskms_kms_key_id` (credentials or an instance role) |
   | `azurekeyvault` | `openbao_seal_azurekeyvault_tenant_id`, `openbao_seal_azurekeyvault_vault_name`, `openbao_seal_azurekeyvault_key_name` (client id and secret, or a managed identity) |
   | `gcpckms` | `openbao_seal_gcpckms_project`, `openbao_seal_gcpckms_region`, `openbao_seal_gcpckms_key_ring`, `openbao_seal_gcpckms_crypto_key` |
+  | `openbao_kubernetes_auth_enabled: true` | `openbao_kubernetes_host`, `openbao_kubernetes_ca_cert` |
+  | `openbao_kv_seed` not empty | `openbao_kv_enabled: true` |
+  | `openbao_kv_enabled` or `openbao_kubernetes_auth_enabled` | `openbao_config_token`, or the init file with the root token at `openbao_init_output_path` |
 
 - **Path variables must be identical on all nodes.** The rolling restart runs
   from the first play host and delegates to each node, using that host's
