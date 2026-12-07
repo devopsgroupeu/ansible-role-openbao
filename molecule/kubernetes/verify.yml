@@ -1,0 +1,379 @@
+---
+# Verify for the kubernetes scenario. The first play reads the root token
+# from the encrypted init file and checks what converge configured through
+# the bao CLI: KV v2 at kv/, the Kubernetes auth method and its config, the
+# role for the External Secrets Operator, a policy that can read but not
+# write, and the seeded entries. The second play changes a seeded value by
+# hand, revokes the root token and runs converge.yml again as a separate
+# ansible-playbook process with -vvv, an explicit openbao_config_token and a
+# longer seed: the hand-made value stays, the missing keys are added, a
+# second run changes nothing, and no seed value or token appears in the
+# output. The last plays are the fail-closed input checks.
+
+- name: KV and Kubernetes auth as configured
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    __verify_ephemeral: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
+    __verify_bao_env:
+      BAO_ADDR: https://127.0.0.1:8200
+      BAO_CACERT: /opt/openbao/tls/openbao-ca.pem
+  tasks:
+    - name: Decrypt the init file with ansible-vault
+      ansible.builtin.command:
+        argv:
+          - ansible-vault
+          - view
+          - --vault-password-file
+          - "{{ __verify_ephemeral }}/vault-pass.txt"
+          - "{{ __verify_ephemeral }}/openbao_init.json"
+      register: __verify_init_view
+      changed_when: false
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Record the root token environment
+      ansible.builtin.set_fact:
+        __verify_root_env: "{{ __verify_bao_env | combine({'BAO_TOKEN': (__verify_init_view['stdout'] | from_json)['root_token']}) }}"
+      no_log: true
+
+    - name: List the secrets engines
+      ansible.builtin.command: bao secrets list -format=json
+      environment: "{{ __verify_root_env }}"
+      register: __verify_mounts
+      changed_when: false
+
+    - name: Assert KV version 2 is mounted at kv/
+      ansible.builtin.assert:
+        that:
+          - __verify_kv['type'] == 'kv'
+          - __verify_kv['options']['version'] == '2'
+        fail_msg: "{{ __verify_kv | to_json }}"
+        success_msg: kv/ is a KV version 2 mount
+      vars:
+        __verify_kv: "{{ (__verify_mounts['stdout'] | from_json)['kv/'] | default({'type': 'missing', 'options': {'version': ''}}) }}"
+
+    - name: List the auth methods
+      ansible.builtin.command: bao auth list -format=json
+      environment: "{{ __verify_root_env }}"
+      register: __verify_auths
+      changed_when: false
+
+    - name: Assert the Kubernetes auth method is enabled at kubernetes/
+      ansible.builtin.assert:
+        that:
+          - (__verify_auths['stdout'] | from_json)['kubernetes/']['type'] | default('missing') == 'kubernetes'
+        fail_msg: "{{ __verify_auths['stdout'] }}"
+        success_msg: the Kubernetes auth method is enabled at kubernetes/
+
+    - name: Read the Kubernetes auth config
+      ansible.builtin.command: bao read -format=json auth/kubernetes/config
+      environment: "{{ __verify_root_env }}"
+      register: __verify_k8s_config
+      changed_when: false
+
+    - name: Assert the Kubernetes auth config holds the API address and CA
+      ansible.builtin.assert:
+        that:
+          - __verify_cfg['kubernetes_host'] == 'https://10.0.0.10:6443'
+          - __verify_cfg['kubernetes_ca_cert'] | trim == lookup('ansible.builtin.file', __verify_ephemeral ~ '/kubernetes-ca.pem') | trim
+        fail_msg: "{{ __verify_cfg | to_json }}"
+        success_msg: the Kubernetes auth config points at https://10.0.0.10:6443 with the given CA
+      vars:
+        __verify_cfg: "{{ (__verify_k8s_config['stdout'] | from_json)['data'] }}"
+
+    - name: Read the External Secrets role
+      ansible.builtin.command: bao read -format=json auth/kubernetes/role/external-secrets
+      environment: "{{ __verify_root_env }}"
+      register: __verify_role
+      changed_when: false
+
+    - name: Assert the role binds the External Secrets service account to the read policy
+      ansible.builtin.assert:
+        that:
+          - __verify_role_data['bound_service_account_names'] == ['external-secrets']
+          - __verify_role_data['bound_service_account_namespaces'] == ['external-secrets']
+          - __verify_role_data['token_policies'] == ['eso-read']
+          - __verify_role_data['token_ttl'] == 1800
+        fail_msg: "{{ __verify_role_data | to_json }}"
+        success_msg: role external-secrets binds external-secrets/external-secrets to eso-read for 1800 seconds
+      vars:
+        __verify_role_data: "{{ (__verify_role['stdout'] | from_json)['data'] }}"
+
+    - name: Read the seeded entries
+      ansible.builtin.command: "bao kv get -format=json -mount=kv {{ item }}"
+      environment: "{{ __verify_root_env }}"
+      register: __verify_seeded
+      changed_when: false
+      no_log: true
+      loop:
+        - platform/rustfs-longhorn
+        - platform/grafana
+
+    - name: Assert the seeded entries hold the converge values
+      ansible.builtin.assert:
+        that:
+          - (__verify_seeded['results'][0]['stdout'] | from_json)['data']['data'] == __verify_expected_longhorn
+          - (__verify_seeded['results'][1]['stdout'] | from_json)['data']['data'] == __verify_expected_grafana
+        fail_msg: the seeded entries do not hold the converge values
+        success_msg: both entries hold the seeded values
+      vars:
+        __verify_expected_longhorn:
+          access_key: molecule-seed-access-6f1c
+          secret_key: molecule-seed-secret-6f1c
+        __verify_expected_grafana:
+          admin_password: molecule-seed-grafana-6f1c
+
+    - name: Create a token with only the read policy
+      ansible.builtin.command: bao token create -policy=eso-read -no-default-policy -format=json
+      environment: "{{ __verify_root_env }}"
+      register: __verify_eso_token
+      changed_when: true
+      no_log: true
+
+    - name: Read an entry with the read policy
+      ansible.builtin.command: bao kv get -format=json -mount=kv platform/grafana
+      environment: "{{ __verify_bao_env | combine({'BAO_TOKEN': (__verify_eso_token['stdout'] | from_json)['auth']['client_token']}) }}"
+      register: __verify_eso_read
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Write an entry with the read policy
+      ansible.builtin.command: bao kv put -mount=kv platform/grafana admin_password=overwritten
+      environment: "{{ __verify_bao_env | combine({'BAO_TOKEN': (__verify_eso_token['stdout'] | from_json)['auth']['client_token']}) }}"
+      register: __verify_eso_write
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert the read policy can read but not write
+      ansible.builtin.assert:
+        that:
+          - __verify_eso_read['rc'] == 0
+          - __verify_eso_write['rc'] != 0
+          - "'permission denied' in __verify_eso_write['stderr']"
+        fail_msg: "read rc {{ __verify_eso_read['rc'] }}, write rc {{ __verify_eso_write['rc'] }}: {{ __verify_eso_write['stderr'] }}"
+        success_msg: eso-read reads kv entries and cannot write them
+
+- name: Seeding writes missing keys only and never logs values
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    __verify_ephemeral: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
+    __verify_bao_env:
+      BAO_ADDR: https://127.0.0.1:8200
+      BAO_CACERT: /opt/openbao/tls/openbao-ca.pem
+    __verify_nested_cmd:
+      - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+      - -vvv
+      - -i
+      - "{{ __verify_ephemeral }}/inventory"
+      - -e
+      - "@{{ __verify_ephemeral }}/nested-vars.json"
+      - "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml"
+    __verify_nested_env:
+      ANSIBLE_NOCOLOR: "1"
+      ANSIBLE_FORCE_COLOR: "0"
+      PY_COLORS: "0"
+    __verify_secrets:
+      - molecule-seed-access-6f1c
+      - molecule-seed-secret-6f1c
+      - molecule-seed-grafana-6f1c
+      - molecule-seed-region-6f1c
+      - molecule-seed-velero-6f1c
+      - operator-changed-6f1c
+  tasks:
+    - name: Change a seeded value by hand
+      ansible.builtin.command: bao kv patch -mount=kv platform/rustfs-longhorn secret_key=operator-changed-6f1c
+      environment: "{{ __verify_root_env }}"
+      changed_when: true
+      no_log: true
+
+    - name: Create an orphan admin token
+      ansible.builtin.command: bao token create -orphan -policy=root -format=json
+      environment: "{{ __verify_root_env }}"
+      register: __verify_admin_token_raw
+      changed_when: true
+      no_log: true
+
+    - name: Record the admin token environment
+      ansible.builtin.set_fact:
+        __verify_admin_token: "{{ (__verify_admin_token_raw['stdout'] | from_json)['auth']['client_token'] }}"
+        __verify_root_token: "{{ __verify_root_env['BAO_TOKEN'] }}"
+      no_log: true
+
+    # The role must not need the root token from the init file when it gets
+    # its own token.
+    - name: Revoke the root token
+      ansible.builtin.command: bao token revoke -self
+      environment: "{{ __verify_root_env }}"
+      changed_when: true
+      no_log: true
+
+    - name: Write the extra vars of the nested runs
+      ansible.builtin.copy:
+        content: "{{ __verify_nested_vars | to_json }}"
+        dest: "{{ __verify_ephemeral }}/nested-vars.json"
+        mode: "0600"
+      vars:
+        __verify_nested_vars:
+          openbao_config_token: "{{ __verify_admin_token }}"
+          openbao_kv_seed:
+            platform/rustfs-longhorn:
+              access_key: molecule-seed-access-6f1c
+              secret_key: molecule-seed-secret-6f1c
+              region: molecule-seed-region-6f1c
+            platform/grafana:
+              admin_password: molecule-seed-grafana-6f1c
+            platform/velero:
+              secret_key: molecule-seed-velero-6f1c
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Run the role with -vvv, an explicit token and a longer seed
+      ansible.builtin.command:
+        argv: "{{ __verify_nested_cmd }}"
+      environment: "{{ __verify_nested_env }}"
+      register: __verify_nested_first
+      changed_when: false
+      failed_when: false
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Assert the first nested run succeeded, changed something and logged no secret
+      ansible.builtin.assert:
+        that:
+          - __verify_nested_first['rc'] == 0
+          - __verify_nested_first['stdout'] is search('openbao-kubernetes\s*:\s*ok=\d+\s+changed=[1-9]')
+          - __verify_leaked | length == 0
+        fail_msg: >-
+          rc {{ __verify_nested_first['rc'] }}, recap
+          {{ __verify_nested_first['stdout_lines'] | select('search', 'changed=') | list | to_json }},
+          output tail {{ (__verify_nested_first['stdout_lines'][-8:] + __verify_nested_first['stderr_lines'][-8:]) | to_json if __verify_leaked | length == 0 else '(hidden)' }},
+          leaked {{ __verify_leaked | length }} secret(s) (values not shown)
+        success_msg: the nested run with -vvv added the missing keys and printed no seed value or token
+      vars:
+        __verify_leaked: >-
+          {{ (__verify_secrets + [__verify_admin_token, __verify_root_token])
+             | select('in', __verify_nested_first['stdout'] ~ __verify_nested_first['stderr']) | list }}
+
+    - name: Read the entries after the nested run
+      ansible.builtin.command: "bao kv get -format=json -mount=kv {{ item }}"
+      environment: "{{ __verify_bao_env | combine({'BAO_TOKEN': __verify_admin_token}) }}"
+      register: __verify_after
+      changed_when: false
+      no_log: true
+      loop:
+        - platform/rustfs-longhorn
+        - platform/velero
+
+    - name: Assert the hand-made value stayed and the missing keys were added
+      ansible.builtin.assert:
+        that:
+          - (__verify_after['results'][0]['stdout'] | from_json)['data']['data'] == __verify_expected_longhorn
+          - (__verify_after['results'][1]['stdout'] | from_json)['data']['data'] == __verify_expected_velero
+        fail_msg: the entries after the nested run are not the expected merge (values not shown)
+        success_msg: existing keys kept their values, the missing key and the new entry were written
+      vars:
+        __verify_expected_longhorn:
+          access_key: molecule-seed-access-6f1c
+          secret_key: operator-changed-6f1c
+          region: molecule-seed-region-6f1c
+        __verify_expected_velero:
+          secret_key: molecule-seed-velero-6f1c
+
+    - name: Run the role again with the same vars
+      ansible.builtin.command:
+        argv: "{{ __verify_nested_cmd }}"
+      environment: "{{ __verify_nested_env }}"
+      register: __verify_nested_second
+      changed_when: false
+      failed_when: false
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Assert the second nested run changed nothing
+      ansible.builtin.assert:
+        that:
+          - __verify_nested_second['rc'] == 0
+          - __verify_nested_second['stdout'] is search('openbao-kubernetes\s*:\s*ok=\d+\s+changed=0\s')
+        fail_msg: >-
+          rc {{ __verify_nested_second['rc'] }}, recap
+          {{ __verify_nested_second['stdout_lines'] | select('search', 'changed=') | list | to_json }},
+          output tail {{ (__verify_nested_second['stdout_lines'][-8:] + __verify_nested_second['stderr_lines'][-8:]) | to_json }}
+        success_msg: the second nested run reported no change
+
+    - name: Remove the extra vars file
+      ansible.builtin.file:
+        path: "{{ __verify_ephemeral }}/nested-vars.json"
+        state: absent
+      delegate_to: localhost
+      become: false
+
+- name: Negative - seed without KV
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Run the role and expect a failure
+      block:
+        - name: Include the role with a seed but KV disabled
+          ansible.builtin.include_role:
+            name: ansible-role-openbao
+          vars:
+            openbao_config_only: true
+            openbao_raft_peers:
+              - openbao-kubernetes
+            openbao_api_addr: "https://127.0.0.1:8200"
+            openbao_cluster_addr: "https://127.0.0.1:8201"
+            openbao_kv_seed:
+              app/db:
+                password: molecule-negative-6f1c
+
+        - name: Fail because the role did not fail
+          ansible.builtin.fail:
+            msg: expected failure did not happen
+      rescue:
+        - name: Assert the expected message
+          ansible.builtin.assert:
+            that:
+              - "'openbao_kv_seed needs openbao_kv_enabled.' in ansible_failed_result['msg']"
+              - "'molecule-negative-6f1c' not in ansible_failed_result['msg']"
+            fail_msg: "{{ ansible_failed_result['msg'] }}"
+
+- name: Negative - Kubernetes auth without an API address
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Run the role and expect a failure
+      block:
+        - name: Include the role with Kubernetes auth but no host
+          ansible.builtin.include_role:
+            name: ansible-role-openbao
+          vars:
+            openbao_config_only: true
+            openbao_raft_peers:
+              - openbao-kubernetes
+            openbao_api_addr: "https://127.0.0.1:8200"
+            openbao_cluster_addr: "https://127.0.0.1:8201"
+            openbao_kubernetes_auth_enabled: true
+            openbao_kubernetes_host: ""
+            openbao_kubernetes_ca_cert: ""
+
+        - name: Fail because the role did not fail
+          ansible.builtin.fail:
+            msg: expected failure did not happen
+      rescue:
+        - name: Assert the expected message
+          ansible.builtin.assert:
+            that:
+              - "'Invalid Kubernetes auth settings.' in ansible_failed_result['msg']"
+            fail_msg: "{{ ansible_failed_result['msg'] }}"

@@ -1,0 +1,54 @@
+---
+# ==============================================================================
+# One authenticated request to the OpenBao HTTP API, included by
+# kv_kubernetes.yml and kv_seed.yml. The request carries the token and may
+# carry seed values, so it runs with no_log; a failure is reported by the
+# assert below with the method, path, status and OpenBao's error messages
+# (which hold neither the token nor a value). A request to a standby is
+# forwarded to the active node.
+# Inputs:
+#   __openbao_req_method  GET, POST or PUT (POST and PUT report changed)
+#   __openbao_req_path    path below /v1/
+#   __openbao_req_body    JSON body (POST and PUT)
+#   __openbao_req_status  accepted status codes (default 200 and 204)
+# Produces:
+#   __openbao_resp        the uri result (may hold secrets; kv_kubernetes.yml
+#                         clears it at the end)
+# ==============================================================================
+
+- name: Send the OpenBao API request {{ __openbao_req_method ~ ' /v1/' ~ __openbao_req_path }}
+  ansible.builtin.uri:
+    url: "{{ __openbao_api_addr }}/v1/{{ __openbao_req_path }}"
+    method: "{{ __openbao_req_method }}"
+    headers:
+      X-Vault-Token: "{{ __openbao_cfg_token }}"
+    body_format: json
+    body: "{{ __openbao_req_body | default(omit) }}"
+    validate_certs: true
+    ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    status_code: "{{ __openbao_req_status | default([200, 204]) }}"
+  register: __openbao_resp
+  # A fresh KV version 2 mount answers with an error for a moment.
+  until: __openbao_resp['status'] in __openbao_req_status | default([200, 204])
+  retries: 5
+  delay: 2
+  failed_when: false
+  changed_when: __openbao_req_method != 'GET'
+  check_mode: false
+  no_log: true
+  tags: kv_kubernetes
+
+- name: Assert the OpenBao API request succeeded
+  ansible.builtin.assert:
+    that:
+      - __openbao_resp['status'] in __openbao_req_status | default([200, 204])
+    fail_msg: >-
+      OpenBao API request failed.
+      {{ __openbao_req_method }} {{ __openbao_api_addr }}/v1/{{ __openbao_req_path }}
+      returned status {{ __openbao_resp['status'] | default('none') }}
+      ({{ (__openbao_resp['json'] | default({}))['errors'] | default([]) | join('; ') if __openbao_resp['json'] is defined else __openbao_resp['msg'] | default('no response') }}).
+      403 means openbao_config_token (or the root token from the init file)
+      is missing the rights or was revoked; 503 means the cluster is sealed or
+      has no leader.
+    quiet: true
+  tags: kv_kubernetes

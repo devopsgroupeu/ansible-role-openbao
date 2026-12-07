@@ -121,3 +121,22 @@ __openbao_seal_types:
   - awskms
   - azurekeyvault
   - gcpckms
+
+# Read policy for the External Secrets Operator (kv_kubernetes.yml): entries
+# and their metadata of the KV version 2 mount, nothing else.
+__openbao_eso_policy: |
+  path "{{ openbao_kv_mount_path }}/data/*" {
+    capabilities = ["read"]
+  }
+  path "{{ openbao_kv_mount_path }}/metadata/*" {
+    capabilities = ["read", "list"]
+  }
+
+# Body of the External Secrets role; kv_kubernetes.yml writes it when the
+# stored role differs in any of these keys.
+__openbao_eso_role:
+  bound_service_account_names: "{{ openbao_eso_service_account_names }}"
+  bound_service_account_namespaces: "{{ openbao_eso_service_account_namespaces }}"
+  token_policies:
+    - "{{ openbao_eso_policy_name }}"
+  token_ttl: "{{ openbao_eso_token_ttl | int }}"

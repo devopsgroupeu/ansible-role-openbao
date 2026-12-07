@@ -485,6 +485,90 @@
     quiet: true
   tags: always
 
+# --- KV and Kubernetes auth -----------------------------------------------------
+
+# Rule 27. Names that become API paths: one segment, no slashes.
+- name: Validate the KV and Kubernetes auth names
+  vars:
+    __openbao_bad_names: >-
+      {{ {'openbao_kv_mount_path': openbao_kv_mount_path,
+          'openbao_kubernetes_auth_mount_path': openbao_kubernetes_auth_mount_path,
+          'openbao_eso_policy_name': openbao_eso_policy_name,
+          'openbao_eso_role_name': openbao_eso_role_name}
+         | dict2items | rejectattr('value', 'match', '^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+         | map(attribute='key') | list }}
+  ansible.builtin.assert:
+    that:
+      - __openbao_bad_names | length == 0
+    fail_msg: >-
+      Invalid KV or Kubernetes auth name.
+      {{ __openbao_bad_names | join(', ') }} must be one path segment of
+      letters, digits, '_', '.' or '-' (no slashes), for example 'secret',
+      'kubernetes', 'eso-read' or 'eso'.
+    quiet: true
+  tags: always
+
+# Rule 28. The method is written only with a usable API address and CA.
+- name: Validate the Kubernetes auth settings
+  when: openbao_kubernetes_auth_enabled | bool
+  ansible.builtin.assert:
+    that:
+      - openbao_kubernetes_host is match('^https://[^\\s/]+(/\\S*)?$')
+      - "'-----BEGIN CERTIFICATE-----' in openbao_kubernetes_ca_cert"
+      - openbao_eso_service_account_names | length > 0
+      - openbao_eso_service_account_names | reject | list | length == 0
+      - openbao_eso_service_account_namespaces | length > 0
+      - openbao_eso_service_account_namespaces | reject | list | length == 0
+      - openbao_eso_token_ttl | int > 0
+    fail_msg: >-
+      Invalid Kubernetes auth settings.
+      openbao_kubernetes_auth_enabled is true, so openbao_kubernetes_host must
+      be the https:// URL of the Kubernetes API (got
+      '{{ openbao_kubernetes_host }}'), openbao_kubernetes_ca_cert must hold
+      the PEM CA certificate of that API, openbao_eso_service_account_names
+      and openbao_eso_service_account_namespaces must be non-empty lists of
+      non-empty names and openbao_eso_token_ttl must be a positive number of
+      seconds (got '{{ openbao_eso_token_ttl }}').
+    quiet: true
+  tags: always
+
+# Rule 29.
+- name: Validate that a KV seed has a KV mount
+  when: openbao_kv_seed | length > 0
+  ansible.builtin.assert:
+    that:
+      - openbao_kv_enabled | bool
+    fail_msg: >-
+      openbao_kv_seed needs openbao_kv_enabled.
+      Seeding writes into the KV version 2 mount at openbao_kv_mount_path
+      ('{{ openbao_kv_mount_path }}'). Set openbao_kv_enabled: true, or leave
+      openbao_kv_seed empty.
+    quiet: true
+  tags: always
+
+# Rule 30. Entry paths only, never values: the seed holds secrets.
+- name: Validate openbao_kv_seed
+  when: openbao_kv_seed | length > 0
+  vars:
+    __openbao_bad_seed: >-
+      {{ (openbao_kv_seed | dict2items
+          | rejectattr('key', 'match', '^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+          | map(attribute='key') | list)
+         + (openbao_kv_seed | dict2items | rejectattr('value', 'mapping')
+            | map(attribute='key') | list)
+         + (openbao_kv_seed | dict2items | selectattr('value', 'mapping')
+            | rejectattr('value') | map(attribute='key') | list) }}
+  ansible.builtin.assert:
+    that:
+      - __openbao_bad_seed | length == 0
+    fail_msg: >-
+      Invalid openbao_kv_seed.
+      Entries {{ __openbao_bad_seed | unique | join(', ') }} (values not
+      shown) need a path of segments of letters, digits, '_', '.' or '-'
+      separated by '/', and a non-empty map of keys and values.
+    quiet: true
+  tags: always
+
 # --- Warnings -----------------------------------------------------------------
 
 # Raft needs a majority: an even member count tolerates no more failures than

@@ -1,0 +1,40 @@
+---
+# ==============================================================================
+# Seed one KV entry (spec of openbao_kv_seed): read the entry, write only the
+# keys it does not hold yet. The write keeps every stored key and value and
+# uses check-and-set on the version that was read, so a concurrent change
+# fails instead of being overwritten. A deleted latest version counts as
+# missing. Included by kv_kubernetes.yml once per entry
+# (__openbao_seed_entry: key = entry path, value = keys and values).
+# ==============================================================================
+
+- name: Read the KV entry
+  ansible.builtin.include_tasks: api_request.yml
+  vars:
+    __openbao_req_method: GET
+    __openbao_req_path: "{{ openbao_kv_mount_path }}/data/{{ __openbao_seed_entry['key'] }}"
+    __openbao_req_status: [200, 404]
+  tags: kv_kubernetes
+
+- name: Record the stored and the missing keys of the KV entry
+  ansible.builtin.set_fact:
+    __openbao_seed_stored: "{{ __openbao_seed_stored_now }}"
+    __openbao_seed_missing: "{{ __openbao_seed_entry['value'] | dict2items | rejectattr('key', 'in', __openbao_seed_stored_now | list) | items2dict }}"
+    __openbao_seed_version: "{{ (__openbao_seed_data['metadata'] | default({}, true))['version'] | default(0) }}"
+  vars:
+    __openbao_seed_data: "{{ (__openbao_resp['json'] | default({}))['data'] | default({}, true) }}"
+    __openbao_seed_stored_now: "{{ __openbao_seed_data['data'] | default({}, true) if __openbao_resp['status'] == 200 else {} }}"
+  no_log: true
+  tags: kv_kubernetes
+
+- name: Write the missing keys of the KV entry
+  ansible.builtin.include_tasks: api_request.yml
+  vars:
+    __openbao_req_method: POST
+    __openbao_req_path: "{{ openbao_kv_mount_path }}/data/{{ __openbao_seed_entry['key'] }}"
+    __openbao_req_body:
+      data: "{{ __openbao_seed_missing | combine(__openbao_seed_stored) }}"
+      options:
+        cas: "{{ __openbao_seed_version | int }}"
+  when: __openbao_seed_missing | length > 0
+  tags: kv_kubernetes
