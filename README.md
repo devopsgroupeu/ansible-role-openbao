@@ -443,7 +443,7 @@ molecule test -s kubernetes
 # Three nodes: 2.7.2 to 2.7.3 rolling upgrade, quorum check, healing after a
 # failed run, one member in maintenance, serial and free strategy refused,
 # node replacement with remove-peer, inventory group guard, one cluster per
-# play
+# play, KV seeding through the active node when it is not the first node
 molecule test -s raft-ha
 ```
 
