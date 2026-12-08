@@ -98,6 +98,11 @@ and the whole group runs in one play: see
         openbao_tls_cert_file: /opt/openbao/tls/openbao-cert.pem
         openbao_tls_key_file: /opt/openbao/tls/openbao-key.pem
         openbao_tls_ca_file: /opt/openbao/tls/openbao-ca.pem
+        # Or pass the PEM text (for example from Ansible Vault) and the role
+        # writes those files with its owners and modes:
+        # openbao_tls_cert_content: "{{ vault_openbao_cert }}"
+        # openbao_tls_key_content: "{{ vault_openbao_key }}"
+        # openbao_tls_ca_content: "{{ vault_openbao_ca }}"
         openbao_init_key_shares: 5
         openbao_init_key_threshold: 3
         openbao_init_encrypt_password_file: "{{ '~/.openbao-vault-pass' | expanduser }}"
@@ -218,6 +223,7 @@ Key variables to be aware of:
 | `openbao_version` | `"2.7.3"` | Exact pin, minimum 2.7.2; a change is a health-gated rolling upgrade |
 | `openbao_install_method` | `"package"` | `package` (signed pkgs.openbao.org) or `binary` (verified release tarball) |
 | `openbao_tls_generate_certs` | `false` | **BYO TLS by default**; `true` generates a CA and node certificates (dev/test only) |
+| `openbao_tls_{cert,key,ca}_content` | `""` | BYO PEM text; the role writes it to `openbao_tls_*_file` with its owners and modes (`no_log`). Not with generated certificates |
 | `openbao_tls_leader_servername` | `"openbao.cluster.internal"` | Must be a DNS SAN on every node certificate |
 | `openbao_api_addr` | `https://<default IPv4>:8200` | Advertised address and probe target of each node; the certificate must cover its host |
 | `openbao_raft_peers` | `groups['openbao']` | All members; a differently named group is refused when it would split the cluster |
@@ -244,7 +250,9 @@ Key variables to be aware of:
 
 TLS is **on by default** (minimum TLS 1.2, no client certificate requests).
 Supply BYO certificates (the default) with the SAN
-`openbao_tls_leader_servername` and the host of each node's `openbao_api_addr`.
+`openbao_tls_leader_servername` and the host of each node's `openbao_api_addr`,
+as files on the nodes or as `openbao_tls_*_content` (written by the role,
+reloaded when changed).
 **Generated mode (`openbao_tls_generate_certs: true`) copies the CA private key
 to every node**; use it for dev/test only. The role re-signs and reloads
 (SIGHUP, no restart) the generated certificates it manages. When you rotate BYO
@@ -490,7 +498,7 @@ ansible-role-openbao/
 |   |-- config.yml                 # directories, guards, openbao.env, openbao.hcl, unit, marker
 |   |-- tls.yml                    # generated or BYO certificates, OS trust store
 |   |-- tls_generate.yml           # community.crypto CA and node certificates
-|   |-- tls_byo.yml                # existence check, owner and mode
+|   |-- tls_byo.yml                # write from content, existence check, owner and mode
 |   |-- service.yml                # start and enable openbao.service
 |   |-- probe.yml                  # unauthenticated seal-status and leader probes
 |   |-- load_keys.yml              # unseal keys from the controller init file

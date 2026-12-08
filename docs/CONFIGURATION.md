@@ -86,6 +86,9 @@ Path variables must be the same on every node of a cluster (see [Notes](#notes))
 | `openbao_tls_enabled` | `true` | TLS on the API listener. False renders `tls_disable = true` and `http://` addresses (dev/test only); the role never leaves both unset, which would make OpenBao start ACME. |
 | `openbao_tls_cert_file` | `"{{ openbao_tls_dir }}/openbao-cert.pem"` | Server certificate (full chain PEM). BYO: must exist on the host before the run; the role sets `root:root` and `openbao_tls_cert_mode`. |
 | `openbao_tls_key_file` | `"{{ openbao_tls_dir }}/openbao-key.pem"` | Server private key; the role sets `root:openbao` and `openbao_tls_key_mode`. |
+| `openbao_tls_cert_content` | `""` | PEM content of the server certificate. When set, the role writes it to `openbao_tls_cert_file` (`root:root`, `openbao_tls_cert_mode`, `no_log`) and reloads a running OpenBao when it changed. Empty: the file must already be on the host. Not allowed with `openbao_tls_generate_certs`. |
+| `openbao_tls_key_content` | `""` | **Secret.** PEM content of the server private key, written to `openbao_tls_key_file` (`root:openbao`, `openbao_tls_key_mode`) the same way. Source it from Ansible Vault. |
+| `openbao_tls_ca_content` | `""` | PEM content of the CA bundle, written to `openbao_tls_ca_file` (`root:root`, `openbao_tls_cert_mode`) the same way. |
 | `openbao_tls_ca_file` | `"{{ openbao_tls_dir }}/openbao-ca.pem"` | CA bundle that issued the node certificates: `leader_ca_cert_file` of every `retry_join` block, CA of the role's own probes and of `operator init` (`BAO_CACERT`), and the file installed into the OS trust store. |
 | `openbao_tls_min_version` | `"tls12"` | Minimum TLS version: `tls12` or `tls13`. |
 | `openbao_tls_max_version` | `"tls13"` | Maximum TLS version: `tls12` or `tls13`; must not be below the minimum. |
@@ -375,7 +378,8 @@ mount per cluster), needs no change to the role.
   | Mode | Required |
   |---|---|
   | Every real run with `openbao_init: true` | `openbao_init_encrypt_password_file`, or `openbao_init_encrypt_output: false` |
-  | BYO TLS (the default) | certificate, key and CA on every node at the configured paths; SANs cover the host of `openbao_api_addr` and `openbao_tls_leader_servername` |
+  | BYO TLS (the default) | certificate, key and CA on every node at the configured paths, or as `openbao_tls_*_content`; SANs cover the host of `openbao_api_addr` and `openbao_tls_leader_servername` |
+  | `openbao_tls_generate_certs: true` | no `openbao_tls_*_content` |
   | `--limit` day-2 run | `openbao_raft_retry_join_api_addrs` with the API URLs of all members |
   | `static` | `openbao_seal_static_current_key_id`, `openbao_seal_static_current_key` |
   | `transit` | `openbao_seal_transit_address`, `openbao_seal_transit_token` |

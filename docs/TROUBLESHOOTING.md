@@ -411,6 +411,20 @@ non-empty map of keys and values.
 **Fix:** write each entry as `<path>: {<key>: <value>, ...}`, for example
 `platform/grafana: {admin_password: "{{ vault_grafana_admin_password }}"}`.
 
+### TLS content set together with generated certificates.
+
+**Symptom:** the run stops in "Validate that TLS content is not combined with
+generated certificates". The message names the content variables that are
+set, never their values.
+
+**Cause:** `openbao_tls_generate_certs: true` makes the role create its own CA
+and node certificates at the `openbao_tls_*_file` paths, which would overwrite
+the files written from `openbao_tls_cert_content`, `openbao_tls_key_content`
+or `openbao_tls_ca_content`.
+
+**Fix:** keep the content and set `openbao_tls_generate_certs: false`, or drop
+the content variables to let the role generate the certificates (dev/test).
+
 ---
 
 ## Cluster membership
@@ -599,11 +613,13 @@ stanza yourself. For a seal change on an existing cluster see
 message lists each missing `variable = path`.
 
 **Cause:** with `openbao_tls_generate_certs: false` (the default) the
-certificate, key and CA must already be on every node. The role never copies
-them.
+certificate, key and CA must already be on every node, unless they are passed
+as `openbao_tls_*_content`.
 
-**Fix:** distribute the files first (for example a play before the role), fix
-the path variables, or set `openbao_tls_generate_certs: true` for dev/test.
+**Fix:** pass the missing file as `openbao_tls_cert_content`,
+`openbao_tls_key_content` or `openbao_tls_ca_content`, distribute it first,
+fix the path variables, or set `openbao_tls_generate_certs: true` for
+dev/test.
 
 ### x509 and SAN errors
 
