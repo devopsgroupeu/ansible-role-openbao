@@ -5,32 +5,35 @@
 # checks that they exist and enforces owner and mode however they arrived.
 # ==============================================================================
 
-# Key root:<group> openbao_tls_key_mode; certificate and CA root:root
-# openbao_tls_cert_mode, as enforced below. A changed file is loaded by a
-# reload (SIGHUP), never a restart.
+# A changed file is loaded by a reload (SIGHUP), never a restart. The content
+# is looked up by name, so the shared file list (and the registered stat
+# results) never carry it.
 - name: Write the BYO TLS files given as content
   ansible.builtin.copy:
-    content: "{{ item['content'] }}"
+    content: "{{ lookup('ansible.builtin.vars', item['content_var']) }}"
     dest: "{{ item['path'] }}"
     owner: root
     group: "{{ item['group'] }}"
     mode: "{{ item['mode'] }}"
-  loop:
-    - path: "{{ openbao_tls_cert_file }}"
-      content: "{{ openbao_tls_cert_content }}"
+  loop: &openbao_byo_tls_files
+    - name: openbao_tls_cert_file
+      content_var: openbao_tls_cert_content
+      path: "{{ openbao_tls_cert_file }}"
       group: root
       mode: "{{ openbao_tls_cert_mode }}"
-    - path: "{{ openbao_tls_key_file }}"
-      content: "{{ openbao_tls_key_content }}"
+    - name: openbao_tls_key_file
+      content_var: openbao_tls_key_content
+      path: "{{ openbao_tls_key_file }}"
       group: "{{ openbao_group }}"
       mode: "{{ openbao_tls_key_mode }}"
-    - path: "{{ openbao_tls_ca_file }}"
-      content: "{{ openbao_tls_ca_content }}"
+    - name: openbao_tls_ca_file
+      content_var: openbao_tls_ca_content
+      path: "{{ openbao_tls_ca_file }}"
       group: root
       mode: "{{ openbao_tls_cert_mode }}"
   loop_control:
     label: "{{ item['path'] }}"
-  when: item['content'] | length > 0
+  when: lookup('ansible.builtin.vars', item['content_var']) | length > 0
   no_log: true
   notify: reload openbao
   tags: tls
@@ -38,19 +41,7 @@
 - name: Stat the BYO TLS files
   ansible.builtin.stat:
     path: "{{ item['path'] }}"
-  loop:
-    - name: openbao_tls_cert_file
-      path: "{{ openbao_tls_cert_file }}"
-      group: root
-      mode: "{{ openbao_tls_cert_mode }}"
-    - name: openbao_tls_key_file
-      path: "{{ openbao_tls_key_file }}"
-      group: "{{ openbao_group }}"
-      mode: "{{ openbao_tls_key_mode }}"
-    - name: openbao_tls_ca_file
-      path: "{{ openbao_tls_ca_file }}"
-      group: root
-      mode: "{{ openbao_tls_cert_mode }}"
+  loop: *openbao_byo_tls_files
   loop_control:
     label: "{{ item['name'] }}"
   register: __openbao_byo_stat
