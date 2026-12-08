@@ -324,6 +324,20 @@ appear in the output, also not with `-vvv`.
 | `openbao_eso_service_account_namespaces` | `["external-secrets"]` | Namespaces of those service accounts. |
 | `openbao_eso_token_ttl` | `3600` | Lifetime in seconds of the tokens the role issues. |
 
+The role owns `auth/<mount>/config`: when `openbao_kubernetes_host` or
+`openbao_kubernetes_ca_cert` differs from the stored config, it writes the
+whole config with only those two fields, so any field set by hand (for example
+`token_reviewer_jwt`, `disable_local_ca_jwt` or `issuer`) is reset to its
+default. A run that changes neither leaves those fields alone.
+
+The auth mount path, the policy and role names, the bound service accounts and
+namespaces and the token lifetime are variables although the defaults fit the
+External Secrets Helm chart: the consumer's `ClusterSecretStore` must name the
+same mount path and role, so the inventory states them once for both sides,
+and a cluster that installs External Secrets under another service account or
+namespace, or an OpenBao that serves several Kubernetes clusters (one auth
+mount per cluster), needs no change to the role.
+
 ---
 
 ## Notes

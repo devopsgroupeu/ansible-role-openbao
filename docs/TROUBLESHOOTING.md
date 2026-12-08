@@ -1333,6 +1333,24 @@ auth method.
 **Fix:** choose another `openbao_kubernetes_auth_mount_path`, or disable that
 method by hand if it is no longer used.
 
+### A hand-set Kubernetes auth setting was reset
+
+**Symptom:** after a run that reported a change on "Write the Kubernetes auth
+config", External Secrets logins fail, and `bao read auth/<mount>/config`
+shows `token_reviewer_jwt_set: false`, `disable_local_ca_jwt: false` or an
+empty `issuer` that you had set by hand.
+
+**Cause:** the role owns `auth/<mount>/config`. It compares only
+`kubernetes_host` and `kubernetes_ca_cert`, and when one of them differs it
+writes the whole config with only those two fields, which resets every other
+field to its default. Fields set by hand survive only while the host and the
+CA stay the same.
+
+**Fix:** keep the default (each client's JWT calls the TokenReview API, its
+service account bound to `system:auth-delegator`), or set the extra fields
+again by hand after every run that changes `openbao_kubernetes_host` or
+`openbao_kubernetes_ca_cert`.
+
 ### A seeded value did not change
 
 **Symptom:** you changed a value in `openbao_kv_seed`, the run reports no
