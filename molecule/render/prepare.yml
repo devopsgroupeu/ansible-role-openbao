@@ -1,9 +1,8 @@
 ---
 # Prepare the render container without installing OpenBao.
 # Creates what the skipped install stage would create: the openbao system
-# group and user, the TLS directory and placeholder certificate, key and CA
-# files with the owners and modes of a real install, so config.yml can render
-# openbao.hcl with the default BYO TLS paths.
+# group and user. The TLS files are not placed here: converge passes them as
+# content, and the role writes them with its owners and modes.
 
 - name: Prepare render container
   hosts: all
@@ -44,35 +43,3 @@
         shell: /bin/false
         create_home: false
         state: present
-
-    - name: Create OpenBao TLS directory for placeholder files
-      ansible.builtin.file:
-        path: /opt/openbao/tls
-        state: directory
-        owner: root
-        group: openbao
-        mode: "0750"
-
-    - name: Create placeholder TLS certificate file
-      ansible.builtin.copy:
-        content: "# placeholder - a real install supplies this file\n"
-        dest: /opt/openbao/tls/openbao-cert.pem
-        owner: root
-        group: root
-        mode: "0644"
-
-    - name: Create placeholder TLS key file
-      ansible.builtin.copy:
-        content: "# placeholder - a real install supplies this file\n"
-        dest: /opt/openbao/tls/openbao-key.pem
-        owner: root
-        group: openbao
-        mode: "0640"
-
-    - name: Create placeholder CA file
-      ansible.builtin.copy:
-        content: "# placeholder - a real install supplies this file\n"
-        dest: /opt/openbao/tls/openbao-ca.pem
-        owner: root
-        group: root
-        mode: "0644"

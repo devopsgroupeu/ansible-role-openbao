@@ -1,8 +1,10 @@
 ---
 # Converge for the offline render scenario.
 # openbao_config_only: true skips install, guards, service, init, unseal and
-# restart; nothing is downloaded or started. The verify plays re-include the
-# role with variants (positive renders, then the fail-closed negative cases).
+# restart; nothing is downloaded or started. The TLS files come from the
+# openbao_tls_*_content variables, so idempotence also covers their writes.
+# The verify plays re-include the role with variants (positive renders, then
+# the fail-closed negative cases); they find the files already in place.
 
 - name: Converge
   hosts: all
@@ -23,6 +25,12 @@
 
     # Deterministic advertised cluster address.
     openbao_cluster_addr: "https://127.0.0.1:8201"
+
+    # BYO TLS from content: the role writes the three files (prepare places
+    # none). Config-only mode never parses them, so placeholders do.
+    openbao_tls_cert_content: "# molecule cert from content\n"
+    openbao_tls_key_content: "# molecule key from content\n"
+    openbao_tls_ca_content: "# molecule ca from content\n"
 
   tasks:
     - name: Include openbao role

@@ -232,6 +232,31 @@
       loop_control:
         label: "{{ item['item']['path'] }}"
 
+    # Converge passed the TLS files as openbao_tls_*_content.
+    - name: Read the TLS files written from content
+      ansible.builtin.slurp:
+        src: "{{ item['path'] }}"
+      loop:
+        - path: /opt/openbao/tls/openbao-cert.pem
+          content: "# molecule cert from content\n"
+        - path: /opt/openbao/tls/openbao-key.pem
+          content: "# molecule key from content\n"
+        - path: /opt/openbao/tls/openbao-ca.pem
+          content: "# molecule ca from content\n"
+      loop_control:
+        label: "{{ item['path'] }}"
+      register: __verify_tls_content
+
+    - name: Assert the TLS files hold the converge content
+      ansible.builtin.assert:
+        that:
+          - (item['content'] | b64decode) == item['item']['content']
+        fail_msg: "{{ item['item']['path'] }} holds {{ item['content'] | b64decode | to_json }}"
+        success_msg: "{{ item['item']['path'] }} holds the converge content"
+      loop: "{{ __verify_tls_content['results'] }}"
+      loop_control:
+        label: "{{ item['item']['path'] }}"
+
     - name: Stat the paths that a config-only run must not create
       ansible.builtin.stat:
         path: "{{ item }}"
@@ -1265,4 +1290,37 @@
               - "'BYO TLS file not found.' in ansible_failed_result['msg']"
               - "'openbao_tls_cert_file' in ansible_failed_result['msg']"
               - "'openbao_tls_key_file' not in ansible_failed_result['msg']"
+            fail_msg: "{{ ansible_failed_result['msg'] }}"
+
+- name: Negative - TLS content together with generated certificates
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Run the role and expect a failure
+      block:
+        - name: Include the role with a key as content and generation on
+          ansible.builtin.include_role:
+            name: ansible-role-openbao
+          vars:
+            openbao_config_only: true
+            openbao_raft_peers:
+              - openbao-render
+              - openbao-node-2
+              - openbao-node-3
+            openbao_api_addr: "https://127.0.0.1:8200"
+            openbao_cluster_addr: "https://127.0.0.1:8201"
+            openbao_tls_generate_certs: true
+            openbao_tls_key_content: "# molecule secret key content\n"
+
+        - name: Fail because the role did not fail
+          ansible.builtin.fail:
+            msg: expected failure did not happen
+      rescue:
+        - name: Assert the expected message without the content
+          ansible.builtin.assert:
+            that:
+              - "'TLS content set together with generated certificates.' in ansible_failed_result['msg']"
+              - "'openbao_tls_key_content' in ansible_failed_result['msg']"
+              - "'molecule secret key content' not in ansible_failed_result['msg']"
             fail_msg: "{{ ansible_failed_result['msg'] }}"

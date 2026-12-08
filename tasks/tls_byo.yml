@@ -1,9 +1,39 @@
 ---
 # ==============================================================================
-# BYO TLS: the operator places certificate, key and CA on every node. The role
-# checks that they exist and enforces owner and mode however they arrived; it
-# never copies them.
+# BYO TLS: the operator places certificate, key and CA on every node, or
+# passes them as openbao_tls_*_content and the role writes them. The role
+# checks that they exist and enforces owner and mode however they arrived.
 # ==============================================================================
+
+# Key root:<group> openbao_tls_key_mode; certificate and CA root:root
+# openbao_tls_cert_mode, as enforced below. A changed file is loaded by a
+# reload (SIGHUP), never a restart.
+- name: Write the BYO TLS files given as content
+  ansible.builtin.copy:
+    content: "{{ item['content'] }}"
+    dest: "{{ item['path'] }}"
+    owner: root
+    group: "{{ item['group'] }}"
+    mode: "{{ item['mode'] }}"
+  loop:
+    - path: "{{ openbao_tls_cert_file }}"
+      content: "{{ openbao_tls_cert_content }}"
+      group: root
+      mode: "{{ openbao_tls_cert_mode }}"
+    - path: "{{ openbao_tls_key_file }}"
+      content: "{{ openbao_tls_key_content }}"
+      group: "{{ openbao_group }}"
+      mode: "{{ openbao_tls_key_mode }}"
+    - path: "{{ openbao_tls_ca_file }}"
+      content: "{{ openbao_tls_ca_content }}"
+      group: root
+      mode: "{{ openbao_tls_cert_mode }}"
+  loop_control:
+    label: "{{ item['path'] }}"
+  when: item['content'] | length > 0
+  no_log: true
+  notify: reload openbao
+  tags: tls
 
 - name: Stat the BYO TLS files
   ansible.builtin.stat:

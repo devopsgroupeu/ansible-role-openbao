@@ -133,6 +133,14 @@ openbao_tls_key_file: "{{ openbao_tls_dir }}/openbao-key.pem"
 # CA bundle used for retry_join and the role's own probes.
 openbao_tls_ca_file: "{{ openbao_tls_dir }}/openbao-ca.pem"
 
+# BYO TLS as content (PEM text, for example from Ansible Vault): the role
+# writes each non-empty one to its openbao_tls_*_file with the role's owner
+# and mode. Empty: the file must already be on the host. Not allowed with
+# openbao_tls_generate_certs.
+openbao_tls_cert_content: ""
+openbao_tls_key_content: ""
+openbao_tls_ca_content: ""
+
 # Minimum TLS version accepted by the listener: 'tls12' or 'tls13'.
 openbao_tls_min_version: "tls12"
 

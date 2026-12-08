@@ -224,6 +224,33 @@ argument_specs:
         default: "{{ openbao_tls_dir }}/openbao-ca.pem"
         description: CA bundle used for retry_join and the role's probes.
 
+      openbao_tls_cert_content:
+        type: str
+        required: false
+        default: ""
+        no_log: true
+        description: >
+          PEM content of the server certificate. When set, the role writes it
+          to openbao_tls_cert_file. Not allowed with openbao_tls_generate_certs.
+
+      openbao_tls_key_content:
+        type: str
+        required: false
+        default: ""
+        no_log: true
+        description: >
+          PEM content of the server private key. When set, the role writes it
+          to openbao_tls_key_file. Source it from Ansible Vault.
+
+      openbao_tls_ca_content:
+        type: str
+        required: false
+        default: ""
+        no_log: true
+        description: >
+          PEM content of the CA bundle. When set, the role writes it to
+          openbao_tls_ca_file.
+
       openbao_tls_min_version:
         type: str
         required: false

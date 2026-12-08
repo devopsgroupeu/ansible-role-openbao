@@ -569,6 +569,26 @@
     quiet: true
   tags: always
 
+# Rule 31. The role either writes the given files or generates its own, never
+# both. Names only: the key content is a secret.
+- name: Validate that TLS content is not combined with generated certificates
+  vars:
+    __openbao_tls_content_set: >-
+      {{ {'openbao_tls_cert_content': openbao_tls_cert_content,
+          'openbao_tls_key_content': openbao_tls_key_content,
+          'openbao_tls_ca_content': openbao_tls_ca_content}
+         | dict2items | selectattr('value') | map(attribute='key') | list }}
+  ansible.builtin.assert:
+    that:
+      - not (openbao_tls_generate_certs | bool and __openbao_tls_content_set | length > 0)
+    fail_msg: >-
+      TLS content set together with generated certificates.
+      {{ __openbao_tls_content_set | join(', ') }} (values not shown) cannot
+      be used with openbao_tls_generate_certs: true. Pass the content and set
+      openbao_tls_generate_certs: false, or drop the content variables.
+    quiet: true
+  tags: always
+
 # --- Warnings -----------------------------------------------------------------
 
 # Raft needs a majority: an even member count tolerates no more failures than
