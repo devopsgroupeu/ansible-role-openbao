@@ -210,7 +210,7 @@ See `examples/` for all complete playbooks.
 
 ## Role variables
 
-All 126 variables are documented in full in
+All 129 variables are documented in full in
 **[`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)**. Every variable is
 prefixed `openbao_`, declared in `defaults/main.yml`, and validated by
 `meta/argument_specs.yml` (1:1 mapping) and, before anything is installed,
@@ -482,10 +482,10 @@ expects.
 
 ```
 ansible-role-openbao/
-|-- defaults/main.yml              # 126 public variables
+|-- defaults/main.yml              # 129 public variables
 |-- vars/main.yml                  # internal variables (OS-family maps, plugin names)
 |-- meta/main.yml                  # Galaxy metadata
-|-- meta/argument_specs.yml        # 1:1 with defaults (126 options)
+|-- meta/argument_specs.yml        # 1:1 with defaults (129 options)
 |-- handlers/main.yml              # reload openbao (certificate changes)
 |-- tasks/
 |   |-- main.yml                   # orchestrator

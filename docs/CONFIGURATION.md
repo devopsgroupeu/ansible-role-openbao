@@ -1,6 +1,6 @@
 # Configuration Reference
 
-Full variable reference for the OpenBao role: all 126 variables, in the order
+Full variable reference for the OpenBao role: all 129 variables, in the order
 and sections of [`defaults/main.yml`](../defaults/main.yml). Every variable is
 validated by [`meta/argument_specs.yml`](../meta/argument_specs.yml) (1:1 with
 the defaults) and, before anything is installed, by the fail-closed checks of
@@ -86,10 +86,10 @@ Path variables must be the same on every node of a cluster (see [Notes](#notes))
 | `openbao_tls_enabled` | `true` | TLS on the API listener. False renders `tls_disable = true` and `http://` addresses (dev/test only); the role never leaves both unset, which would make OpenBao start ACME. |
 | `openbao_tls_cert_file` | `"{{ openbao_tls_dir }}/openbao-cert.pem"` | Server certificate (full chain PEM). BYO: must exist on the host before the run; the role sets `root:root` and `openbao_tls_cert_mode`. |
 | `openbao_tls_key_file` | `"{{ openbao_tls_dir }}/openbao-key.pem"` | Server private key; the role sets `root:openbao` and `openbao_tls_key_mode`. |
+| `openbao_tls_ca_file` | `"{{ openbao_tls_dir }}/openbao-ca.pem"` | CA bundle that issued the node certificates: `leader_ca_cert_file` of every `retry_join` block, CA of the role's own probes and of `operator init` (`BAO_CACERT`), and the file installed into the OS trust store. |
 | `openbao_tls_cert_content` | `""` | PEM content of the server certificate. When set, the role writes it to `openbao_tls_cert_file` (`root:root`, `openbao_tls_cert_mode`, `no_log`) and reloads a running OpenBao when it changed. Empty: the file must already be on the host. Not allowed with `openbao_tls_generate_certs`. |
 | `openbao_tls_key_content` | `""` | **Secret.** PEM content of the server private key, written to `openbao_tls_key_file` (`root:openbao`, `openbao_tls_key_mode`) the same way. Source it from Ansible Vault. |
 | `openbao_tls_ca_content` | `""` | PEM content of the CA bundle, written to `openbao_tls_ca_file` (`root:root`, `openbao_tls_cert_mode`) the same way. |
-| `openbao_tls_ca_file` | `"{{ openbao_tls_dir }}/openbao-ca.pem"` | CA bundle that issued the node certificates: `leader_ca_cert_file` of every `retry_join` block, CA of the role's own probes and of `operator init` (`BAO_CACERT`), and the file installed into the OS trust store. |
 | `openbao_tls_min_version` | `"tls12"` | Minimum TLS version: `tls12` or `tls13`. |
 | `openbao_tls_max_version` | `"tls13"` | Maximum TLS version: `tls12` or `tls13`; must not be below the minimum. |
 | `openbao_tls_cipher_suites` | `"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305"` | TLS 1.2 cipher suites (GCM and ChaCha20 only). Rendered only when min and max are both `tls12`; TLS 1.3 suites are not configurable. |
