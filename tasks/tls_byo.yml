@@ -56,8 +56,9 @@
       openbao_tls_generate_certs is false, so the certificate, key and CA must
       already exist on {{ inventory_hostname }}. Missing:
       {% for r in __openbao_byo_stat['results'] if not r['stat']['exists'] %}{{ r['item']['name'] }} = {{ r['item']['path'] }}{{ '; ' if not loop.last else '' }}{% endfor %}.
-      Place the files there, fix the path variables, or set
-      openbao_tls_generate_certs: true (dev/test only).
+      Pass them as openbao_tls_cert_content / openbao_tls_key_content /
+      openbao_tls_ca_content, place the files there, fix the path variables,
+      or set openbao_tls_generate_certs: true (dev/test only).
     quiet: true
   tags: tls
 
