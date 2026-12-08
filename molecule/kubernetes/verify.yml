@@ -3,10 +3,12 @@
 # from the encrypted init file and checks what converge configured through
 # the bao CLI: KV v2 at kv/, the Kubernetes auth method and its config, the
 # role for the External Secrets Operator, a policy that can read but not
-# write, and the seeded entries. The second play changes a seeded value by
-# hand, revokes the root token and runs converge.yml again as a separate
-# ansible-playbook process with -vvv, an explicit openbao_config_token and a
-# longer seed: the hand-made value stays, the missing keys are added, a
+# write, and the seeded entries. The second play first runs converge.yml as
+# a separate ansible-playbook process with -vvv and no openbao_config_token
+# (the root token comes from the encrypted init file): no change, and no seed
+# value, token or vault password in the output. It then changes a seeded
+# value by hand, revokes the root token and runs converge.yml again with
+# -vvv, an explicit openbao_config_token and a longer seed: the hand-made value stays, the missing keys are added, a
 # second run changes nothing, and no seed value or token appears in the
 # output. The last plays are the fail-closed input checks.
 
@@ -187,6 +189,48 @@
       - molecule-seed-velero-6f1c
       - operator-changed-6f1c
   tasks:
+    # The default path: no openbao_config_token, so the role slurps the
+    # encrypted init file and unvaults the root token on the controller.
+    # This is the path a CI pipeline uses, and its log must be safe to share.
+    - name: Run the role with -vvv and the root token from the init file
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+          - -vvv
+          - -i
+          - "{{ __verify_ephemeral }}/inventory"
+          - "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml"
+      environment: "{{ __verify_nested_env }}"
+      register: __verify_nested_default
+      changed_when: false
+      failed_when: false
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Assert the init file run succeeded, read the init file and logged no secret
+      ansible.builtin.assert:
+        that:
+          - __verify_nested_default['rc'] == 0
+          - __verify_nested_default['stdout'] is search(__verify_init_read_ok)
+          - __verify_nested_default['stdout'] is search('openbao-kubernetes\s*:\s*ok=\d+\s+changed=0\s')
+          - __verify_leaked | length == 0
+        fail_msg: >-
+          rc {{ __verify_nested_default['rc'] }}, init file read
+          {{ __verify_nested_default['stdout'] is search(__verify_init_read_ok) }}, recap
+          {{ __verify_nested_default['stdout_lines'] | select('search', 'changed=') | list | to_json }},
+          output tail {{ (__verify_nested_default['stdout_lines'][-8:] + __verify_nested_default['stderr_lines'][-8:]) | to_json if __verify_leaked | length == 0 else '(hidden)' }},
+          leaked {{ __verify_leaked | length }} secret(s) (values not shown)
+        success_msg: the run with -vvv read the root token from the init file, changed nothing and printed no seed value, token or vault password
+      vars:
+        # The slurp of the init file, delegated to the controller, reported
+        # ok; kv_kubernetes is the last stage, so no later task of the run is
+        # delegated there.
+        __verify_init_read_ok: '(?s)Read the controller init file for the root token\].{0,20000}?ok: \[openbao-kubernetes -> localhost\]'
+        __verify_leaked: >-
+          {{ (__verify_secrets + [__verify_root_env['BAO_TOKEN'], lookup('ansible.builtin.file', __verify_ephemeral ~ '/vault-pass.txt')])
+             | select('in', __verify_nested_default['stdout'] ~ __verify_nested_default['stderr']) | list }}
+
     - name: Change a seeded value by hand
       ansible.builtin.command: bao kv patch -mount=kv platform/rustfs-longhorn secret_key=operator-changed-6f1c
       environment: "{{ __verify_root_env }}"

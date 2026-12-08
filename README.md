@@ -436,8 +436,9 @@ molecule test -s negative
 molecule test -s autounseal
 
 # Single node: KV version 2, Kubernetes auth, External Secrets policy and
-# role, KV seeding (missing keys only, no values in -vvv output), a second
-# run with an explicit token after the root token was revoked
+# role, KV seeding (missing keys only, no values in -vvv output, with the
+# root token from the init file and with an explicit token after the root
+# token was revoked)
 molecule test -s kubernetes
 
 # Three nodes: 2.7.2 to 2.7.3 rolling upgrade, quorum check, healing after a

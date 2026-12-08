@@ -6,9 +6,10 @@
 # entries. The idempotence step proves a second run reports no change.
 # verify.yml checks the result with the bao CLI, proves the policy can read
 # but not write, then re-runs the role as a separate ansible-playbook process
-# with -vvv and an explicit token after the root token was revoked: existing
-# keys keep their values, missing keys are added, and neither a seed value
-# nor a token appears in the output. Ends with the fail-closed input checks.
+# with -vvv, first with the root token from the init file, then with an
+# explicit token after the root token was revoked: existing keys keep their
+# values, missing keys are added, and neither a seed value nor a token
+# appears in the output. Ends with the fail-closed input checks.
 # Run with: molecule test -s kubernetes (CI runs it on debian12).
 
 dependency:
