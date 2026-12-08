@@ -140,3 +140,11 @@ __openbao_eso_role:
   token_policies:
     - "{{ openbao_eso_policy_name }}"
   token_ttl: "{{ openbao_eso_token_ttl | int }}"
+
+# Statuses after which api_request.yml repeats an OpenBao API request (up to
+# 5 times, 2 seconds apart). -1 means no answer (connection refused, reset or
+# timed out). A write is repeated only on a status OpenBao returns before it
+# applies the request, so a repeat can never apply it twice.
+__openbao_api_retry_status:
+  read: [-1, 400, 429, 500, 502, 503]
+  write: [429, 503]

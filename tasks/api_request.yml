@@ -28,8 +28,16 @@
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
     status_code: "{{ __openbao_req_status | default([200, 204]) }}"
   register: __openbao_resp
-  # A fresh KV version 2 mount answers with an error for a moment.
-  until: __openbao_resp['status'] in __openbao_req_status | default([200, 204])
+  # Retry only a status that can clear (vars/main.yml): a GET also on 400 and
+  # 5xx (a fresh KV version 2 mount may answer with an error for a moment), a
+  # write only on 429 and 503, which OpenBao returns before it applies the
+  # request. A write is never repeated after a lost or failed answer, because
+  # it may have been applied (a second mount POST gets 400 'path is already
+  # in use', a second seed write a check-and-set conflict); a 403 or a 400 on
+  # a write fails at once.
+  until: >-
+    __openbao_resp['status'] in __openbao_req_status | default([200, 204])
+    or __openbao_resp['status'] not in __openbao_api_retry_status['read' if __openbao_req_method == 'GET' else 'write']
   retries: 5
   delay: 2
   failed_when: false

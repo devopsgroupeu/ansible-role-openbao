@@ -1300,11 +1300,15 @@ carry seed values.
 post-role workflow) or lacks a capability on the path. 503: the cluster is
 sealed or has no leader. 400 on `auth/<mount>/config`: the CA is not valid
 PEM. 400 with `check-and-set parameter did not match` on a KV entry: someone
-wrote the entry between the role's read and write.
+wrote the entry between the role's read and write. -1 (no answer) or 5xx on a
+POST or PUT: the role repeats a read up to 5 times on -1, 400, 429 and 5xx,
+but a write only on 429 and 503, because a write without an answer may have
+been applied and a second one would fail on the state it created.
 
 **Fix:** set `openbao_config_token` to a token with the needed rights; unseal
 the cluster (re-run the role or the unseal job); fix the CA; re-run for a
-check-and-set conflict.
+check-and-set conflict or a lost answer (every write follows a read, so the
+re-run sees what the first run applied).
 
 ### The KV mount path is used by another secrets engine.
 
