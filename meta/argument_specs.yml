@@ -210,7 +210,9 @@ argument_specs:
         type: str
         required: false
         default: "{{ openbao_tls_dir }}/openbao-cert.pem"
-        description: Server certificate file (BYO TLS requires it on the host).
+        description: >
+          Server certificate file (BYO TLS requires it on the host or as
+          openbao_tls_cert_content).
 
       openbao_tls_key_file:
         type: str

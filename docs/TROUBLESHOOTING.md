@@ -619,7 +619,10 @@ as `openbao_tls_*_content`.
 **Fix:** pass the missing file as `openbao_tls_cert_content`,
 `openbao_tls_key_content` or `openbao_tls_ca_content`, distribute it first,
 fix the path variables, or set `openbao_tls_generate_certs: true` for
-dev/test.
+dev/test. Content is written to the path variable, whose parent directory must
+exist; the role creates only `openbao_tls_dir`. With a custom path elsewhere a
+missing directory fails "Write the BYO TLS files given as content", and
+`no_log` hides the error: create the directory first.
 
 ### x509 and SAN errors
 
@@ -1172,7 +1175,7 @@ unrecoverable server first:
    `bao operator raft remove-peer <node id>` (the old node id, by default the
    inventory name). Check with `bao operator raft list-peers`.
 2. Provision the fresh host (same inventory name or a new one; BYO TLS: with
-   its certificates in place) with an empty `openbao_data_dir`.
+   its certificates in place or passed as content) with an empty `openbao_data_dir`.
 3. Run the role against the whole group. No node is initialized again,
    because the other members report initialized; the new node joins through
    `retry_join` as a new peer and is unsealed.

@@ -124,7 +124,7 @@ openbao_listener_extra_parameters: {}
 openbao_tls_enabled: true
 
 # Server certificate file (full chain PEM). With BYO TLS it must exist on the
-# host before the role runs.
+# host before the role runs, or be passed as openbao_tls_cert_content.
 openbao_tls_cert_file: "{{ openbao_tls_dir }}/openbao-cert.pem"
 
 # Server private key file.

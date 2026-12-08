@@ -94,7 +94,8 @@ and the whole group runs in one play: see
       vars:
         openbao_version: "2.7.3"
         openbao_cluster_id: "openbao-prod"
-        # BYO TLS (default): these files must exist on every node.
+        # BYO TLS (default): these files must exist on every node, or be
+        # passed as openbao_tls_*_content.
         openbao_tls_cert_file: /opt/openbao/tls/openbao-cert.pem
         openbao_tls_key_file: /opt/openbao/tls/openbao-key.pem
         openbao_tls_ca_file: /opt/openbao/tls/openbao-ca.pem
@@ -255,9 +256,10 @@ as files on the nodes or as `openbao_tls_*_content` (written by the role,
 reloaded when changed).
 **Generated mode (`openbao_tls_generate_certs: true`) copies the CA private key
 to every node**; use it for dev/test only. The role re-signs and reloads
-(SIGHUP, no restart) the generated certificates it manages. When you rotate BYO
-files, run `systemctl reload openbao` on each node, or set `tls_auto_reload:
-true` in `openbao_listener_extra_parameters`. A reload re-reads all of
+(SIGHUP, no restart) the generated certificates it manages, and BYO content
+passed as `openbao_tls_*_content` when it changed. When you rotate BYO files
+placed outside the role, run `systemctl reload openbao` on each node, or set
+`tls_auto_reload: true` in `openbao_listener_extra_parameters`. A reload re-reads all of
 `openbao.hcl`, not only the certificates (see
 [Rolling restart and the restart marker](#rolling-restart-and-the-restart-marker)).
 

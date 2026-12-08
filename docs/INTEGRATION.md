@@ -156,8 +156,9 @@ openbao_extra_config_hcl: |
   }
 ```
 
-A reload (SIGHUP: the role's reload after a generated certificate changed, or
-`systemctl reload openbao`) refreshes the certificate of this listener too.
+A reload (SIGHUP: the role's reload after a generated or content-written
+certificate changed, or `systemctl reload openbao`) refreshes the certificate
+of this listener too.
 Leave `openbao_telemetry_unauthenticated_metrics_access`
 false, so the API listener keeps requiring a token for metrics.
 
