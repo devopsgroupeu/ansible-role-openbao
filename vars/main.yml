@@ -58,8 +58,10 @@ __openbao_started_hosts: >-
      | map(attribute='inventory_hostname') | list }}
 
 # Environment for the bao CLI (operator init only). BAO_CACERT is added when
-# TLS is enabled. The role never sets BAO_TOKEN.
-__openbao_cli_env: "{{ {'BAO_ADDR': __openbao_api_addr} | combine({'BAO_CACERT': openbao_tls_ca_file} if openbao_tls_enabled | bool else {}) }}"
+# TLS is enabled. The role never sets BAO_TOKEN. NO_PROXY '*' (both spellings,
+# the CLI reads the upper case one first) keeps a proxy from the play
+# environment out of the init request, like use_proxy: false on the uri tasks.
+__openbao_cli_env: "{{ {'BAO_ADDR': __openbao_api_addr, 'NO_PROXY': '*', 'no_proxy': '*'} | combine({'BAO_CACERT': openbao_tls_ca_file} if openbao_tls_enabled | bool else {}) }}"
 
 # Directory into which the CA is installed for OS trust.
 __openbao_ca_trust_dir:

@@ -15,6 +15,7 @@ binary and `BAO_*` environment variables.
 - [Kubernetes auth](#kubernetes-auth)
 - [External Secrets Operator](#external-secrets-operator)
 - [A second audit device](#a-second-audit-device)
+- [HTTP proxy](#http-proxy)
 - [Post-role workflow](#post-role-workflow)
 
 ---
@@ -318,6 +319,19 @@ openbao_extra_config_hcl: |
 - The role's logrotate rule covers only `openbao_audit_file_path`. Add a rule
   for the second file with the same `postrotate` reload (the reload reopens
   every file device).
+
+---
+
+## HTTP proxy
+
+Behind an HTTP proxy, set `https_proxy` (and `no_proxy`) in the play's
+`environment:`. The downloads (signing key, package repository, release
+tarball, KMS plugins) and the package installs use it. Requests to the
+OpenBao API never do: the probes, the unseal requests (which carry the
+unseal keys), the restart health gate and the KV and Kubernetes auth
+requests (which carry the token) set `use_proxy: false`, and `bao operator
+init` runs with `NO_PROXY=*`. So the API addresses (`openbao_api_addr`) do
+not need to be in `no_proxy`.
 
 ---
 

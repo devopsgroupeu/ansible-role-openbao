@@ -296,6 +296,7 @@
       key: "{{ item }}"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   loop: "{{ __openbao_unseal_keys[: (__openbao_unseal_threshold | int)] }}"
   loop_control:
@@ -315,6 +316,7 @@
     url: "{{ __openbao_api_addr }}/v1/sys/seal-status"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   register: __openbao_bootstrap_wait
   until: __openbao_bootstrap_wait is succeeded and not __openbao_bootstrap_wait['json']['sealed']
@@ -338,6 +340,7 @@
       key: "{{ item }}"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   loop: "{{ __openbao_unseal_keys[: (__openbao_unseal_threshold | int)] }}"
   loop_control:
@@ -359,6 +362,7 @@
     url: "{{ __openbao_api_addr }}/v1/sys/seal-status"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   register: __openbao_join_wait
   until: __openbao_join_wait is succeeded and __openbao_join_wait['json']['initialized']
@@ -379,6 +383,7 @@
       key: "{{ item }}"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   loop: "{{ __openbao_unseal_keys[: (__openbao_unseal_threshold | int)] }}"
   loop_control:
@@ -401,6 +406,7 @@
     url: "{{ __openbao_api_addr }}/v1/sys/seal-status"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   register: __openbao_unseal_wait
   until: __openbao_unseal_wait is succeeded and not __openbao_unseal_wait['json']['sealed']
@@ -436,6 +442,7 @@
     url: "{{ __openbao_api_addr }}/v1/sys/leader"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   register: __openbao_leader_wait
   until: __openbao_leader_wait is succeeded and __openbao_leader_wait['json']['leader_address'] | default('') | length > 0

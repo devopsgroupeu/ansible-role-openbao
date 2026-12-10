@@ -26,6 +26,7 @@
     body: "{{ __openbao_req_body | default(omit) }}"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: "{{ __openbao_req_status | default([200, 204]) }}"
   register: __openbao_resp
   # Retry only a status that can clear (vars/main.yml): a GET also on 400 and

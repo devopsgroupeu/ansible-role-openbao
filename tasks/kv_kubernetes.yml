@@ -87,6 +87,7 @@
         url: "{{ __openbao_api_addr }}/v1/sys/leader"
         validate_certs: true
         ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+        use_proxy: false
         status_code: 200
       register: __openbao_cfg_leader
       until: __openbao_cfg_leader is succeeded and __openbao_cfg_leader['json']['leader_address'] | default('') | length > 0
