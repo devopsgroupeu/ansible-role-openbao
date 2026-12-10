@@ -1,5 +1,5 @@
 ---
-# Verify for the raft-ha scenario (spec section 12.2, List D), plays 1-10:
+# Verify for the raft-ha scenario (spec section 12.2, List D), plays 1-11:
 #   1. converge result on every node (2.7.2, initialized, unsealed, no marker)
 #   2. cluster state with the root token; record the leader, the unit state
 #      and a journal cursor per node
@@ -18,9 +18,13 @@
 #   9-10. one cluster per play (review round 2): a second cluster in the
 #      play, and a play host that skips the role, fail validate.yml on every
 #      member before anything changes
-# Plays that re-include the role repeat the converge vars (plays do not
-# inherit them) with openbao_version 2.7.3 from play 3 on. The root token is
-# read from the plain init file and used by verify tasks only.
+#   11. KV stage with another node active: openbao1 steps down, the stage
+#      still runs from openbao1, writes through the active node and a second
+#      run changes nothing
+# Plays that re-include the role repeat the converge cluster vars (plays do
+# not inherit them) with openbao_version 2.7.3 from play 3 on, without the KV
+# stage until play 11. The root token is read from the plain init file by the
+# verify tasks and by the role's KV stage.
 
 - name: Verify the cluster after converge
   hosts: all
@@ -921,3 +925,164 @@
           {{ __verify_hcl_after['stat']['checksum'] }}, seal status
           {{ __verify_seal_extra['json'] | to_json }}
         success_msg: validate.yml refused the run and openbao.hcl is byte-identical
+
+# The kv_kubernetes stage runs on the first started node (openbao1) and sends
+# every request to the active node from sys/leader. Converge and idempotence
+# ran it while openbao1 was active; here openbao1 steps down until another
+# node is active, then static_role.yml (a separate ansible-playbook process)
+# runs the stage through that node: it seeds one more entry, and a second run
+# reports no change on any node.
+- name: KV stage with another node active
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    __verify_ephemeral: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}"
+    __verify_bao_env:
+      BAO_ADDR: https://127.0.0.1:8200
+      BAO_CACERT: /opt/openbao/tls/openbao-ca.pem
+    __verify_nested_cmd:
+      - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+      - -i
+      - "{{ __verify_ephemeral }}/inventory"
+      - -e
+      - "@{{ __verify_ephemeral }}/kv-vars.json"
+      - "{{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/static_role.yml"
+    __verify_nested_env:
+      ANSIBLE_NOCOLOR: "1"
+      ANSIBLE_FORCE_COLOR: "0"
+      PY_COLORS: "0"
+    # The converge seed plus one entry the first run below has to write.
+    __verify_kv_vars:
+      openbao_kv_enabled: true
+      openbao_kv_seed:
+        platform/raft-ha:
+          token: molecule-raft-ha-seed
+        platform/raft-ha-standby:
+          token: molecule-raft-ha-standby-seed
+    # Active node address from bao status, empty while there is none.
+    __verify_leader_cmd: >-
+      bao status -format=json
+      | python3 -c 'import json, sys; print(json.load(sys.stdin).get("leader_address") or "")'
+  tasks:
+    # Raft may elect openbao1 again, so step down until another node wins.
+    - name: Step down openbao1 until another node is active
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            leader=$({{ __verify_leader_cmd }}) || leader=""
+            case "$leader" in
+              https://openbao1:8200) bao operator step-down >/dev/null || true ;;
+              https://openbao2:8200|https://openbao3:8200) echo "$leader"; exit 0 ;;
+            esac
+            sleep 5
+          done
+          echo "still active or no leader: '$leader'" >&2
+          exit 1
+        executable: /bin/bash
+      environment: "{{ __verify_bao_env | combine({'BAO_TOKEN': __verify_init['root_token']}) }}"
+      register: __verify_stepdown
+      changed_when: true
+      no_log: true
+      when: inventory_hostname == 'openbao1'
+
+    - name: Assert another node is active
+      ansible.builtin.assert:
+        that:
+          - __verify_stepdown['rc'] == 0
+          - __verify_stepdown['stdout'] in ['https://openbao2:8200', 'https://openbao3:8200']
+        fail_msg: "rc {{ __verify_stepdown['rc'] }}: {{ __verify_stepdown['stderr'] }}"
+        success_msg: "{{ __verify_stepdown['stdout'] }} is the active node"
+      when: inventory_hostname == 'openbao1'
+
+    - name: Write the extra vars of the nested runs
+      ansible.builtin.copy:
+        content: "{{ __verify_kv_vars | to_json }}"
+        dest: "{{ __verify_ephemeral }}/kv-vars.json"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Run the role with the KV stage and one more seed entry
+      ansible.builtin.command:
+        argv: "{{ __verify_nested_cmd }}"
+      environment: "{{ __verify_nested_env }}"
+      register: __verify_kv_first
+      changed_when: true
+      failed_when: false
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Assert the first run succeeded and changed openbao1
+      ansible.builtin.assert:
+        that:
+          - __verify_kv_first['rc'] == 0
+          - __verify_kv_first['stdout'] is search('openbao1\s*:\s*ok=\d+\s+changed=[1-9]')
+        fail_msg: >-
+          rc {{ __verify_kv_first['rc'] }}, recap
+          {{ __verify_kv_first['stdout_lines'] | select('search', 'changed=') | list | to_json }},
+          output tail {{ (__verify_kv_first['stdout_lines'][-20:] + __verify_kv_first['stderr_lines'][-8:]) | to_json }}
+        success_msg: the stage ran from openbao1 and wrote through the active node
+      run_once: true
+
+    - name: Read the active node after the run
+      ansible.builtin.shell:
+        cmd: "set -o pipefail; {{ __verify_leader_cmd }}"
+        executable: /bin/bash
+      environment: "{{ __verify_bao_env }}"
+      register: __verify_leader_after
+      changed_when: false
+      when: inventory_hostname == 'openbao1'
+
+    - name: Read the new entry
+      ansible.builtin.command: bao kv get -format=json -mount=secret platform/raft-ha-standby
+      environment: "{{ __verify_bao_env | combine({'BAO_TOKEN': __verify_init['root_token']}) }}"
+      register: __verify_kv_entry
+      changed_when: false
+      no_log: true
+      when: inventory_hostname == 'openbao1'
+
+    - name: Assert another node stayed active and the entry holds the seed
+      ansible.builtin.assert:
+        that:
+          - __verify_leader_after['stdout'] in ['https://openbao2:8200', 'https://openbao3:8200']
+          - (__verify_kv_entry['stdout'] | from_json)['data']['data'] == __verify_kv_vars['openbao_kv_seed']['platform/raft-ha-standby']
+        fail_msg: "active node {{ __verify_leader_after['stdout'] }}; the entry does not hold the seed"
+        success_msg: "{{ __verify_leader_after['stdout'] }} stayed active and secret/platform/raft-ha-standby holds the seed"
+      when: inventory_hostname == 'openbao1'
+
+    - name: Run the role again with the same vars
+      ansible.builtin.command:
+        argv: "{{ __verify_nested_cmd }}"
+      environment: "{{ __verify_nested_env }}"
+      register: __verify_kv_second
+      changed_when: false
+      failed_when: false
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: Assert the second run changed nothing on any node
+      ansible.builtin.assert:
+        that:
+          - __verify_kv_second['rc'] == 0
+          - __verify_recap | length == 3
+          - __verify_recap | map('last') | unique | list == ['0']
+        fail_msg: >-
+          rc {{ __verify_kv_second['rc'] }}, recap {{ __verify_recap | to_json }},
+          output tail {{ (__verify_kv_second['stdout_lines'][-20:] + __verify_kv_second['stderr_lines'][-8:]) | to_json }}
+        success_msg: the second run reported changed=0 on all three nodes
+      vars:
+        __verify_recap: "{{ __verify_kv_second['stdout'] | regex_findall('(openbao\\d)\\s*:\\s*ok=\\d+\\s+changed=(\\d+)') }}"
+      run_once: true
+
+    - name: Remove the extra vars file
+      ansible.builtin.file:
+        path: "{{ __verify_ephemeral }}/kv-vars.json"
+        state: absent
+      delegate_to: localhost
+      become: false
+      run_once: true

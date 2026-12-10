@@ -124,7 +124,7 @@ openbao_listener_extra_parameters: {}
 openbao_tls_enabled: true
 
 # Server certificate file (full chain PEM). With BYO TLS it must exist on the
-# host before the role runs.
+# host before the role runs, or be passed as openbao_tls_cert_content.
 openbao_tls_cert_file: "{{ openbao_tls_dir }}/openbao-cert.pem"
 
 # Server private key file.
@@ -132,6 +132,14 @@ openbao_tls_key_file: "{{ openbao_tls_dir }}/openbao-key.pem"
 
 # CA bundle used for retry_join and the role's own probes.
 openbao_tls_ca_file: "{{ openbao_tls_dir }}/openbao-ca.pem"
+
+# BYO TLS as content (PEM text, for example from Ansible Vault): the role
+# writes each non-empty one to its openbao_tls_*_file with the role's owner
+# and mode. Empty: the file must already be on the host. Not allowed with
+# openbao_tls_generate_certs.
+openbao_tls_cert_content: ""
+openbao_tls_key_content: ""
+openbao_tls_ca_content: ""
 
 # Minimum TLS version accepted by the listener: 'tls12' or 'tls13'.
 openbao_tls_min_version: "tls12"
@@ -471,3 +479,58 @@ openbao_restart_health_timeout: 300
 # Render-only mode: skip install, guards, service, init, unseal and restart;
 # handlers are no-ops. Used by the 'render' Molecule scenario.
 openbao_config_only: false
+
+# ==============================================================================
+# KV and Kubernetes auth (External Secrets)
+# ==============================================================================
+
+# Token for the KV and Kubernetes auth configuration, used through the HTTP
+# API after the cluster is unsealed. It needs root-like rights on sys/mounts,
+# sys/auth, sys/policies/acl, the auth mount and the KV mount. Secret: source
+# it from Ansible Vault. Empty = the root token from the init file at
+# openbao_init_output_path (set a token once the root token is revoked).
+openbao_config_token: ""
+
+# Mount KV version 2 at openbao_kv_mount_path (never converts another engine).
+openbao_kv_enabled: false
+
+# Mount path of the KV version 2 engine, without slashes.
+openbao_kv_mount_path: "secret"
+
+# KV entries to seed: a map of entry path (relative to the KV mount) to a map
+# of keys and values. Only missing keys are written; an existing key keeps its
+# value. Needs openbao_kv_enabled. Secret: source it from Ansible Vault.
+openbao_kv_seed: {}
+
+# Enable and configure the Kubernetes auth method and write the read policy
+# and the role for the External Secrets Operator.
+openbao_kubernetes_auth_enabled: false
+
+# Mount path of the Kubernetes auth method, without slashes.
+openbao_kubernetes_auth_mount_path: "kubernetes"
+
+# Kubernetes API URL that OpenBao calls for the TokenReview, for example
+# https://10.0.0.10:6443. Required with openbao_kubernetes_auth_enabled.
+openbao_kubernetes_host: ""
+
+# PEM CA certificate of the Kubernetes API. Required with
+# openbao_kubernetes_auth_enabled.
+openbao_kubernetes_ca_cert: ""
+
+# Name of the read policy: read on <kv mount>/data/*, read and list on
+# <kv mount>/metadata/*.
+openbao_eso_policy_name: "eso-read"
+
+# Name of the Kubernetes auth role for the External Secrets Operator.
+openbao_eso_role_name: "eso"
+
+# Service account names bound to the role.
+openbao_eso_service_account_names:
+  - external-secrets
+
+# Namespaces of those service accounts.
+openbao_eso_service_account_namespaces:
+  - external-secrets
+
+# Lifetime in seconds of the tokens the role issues.
+openbao_eso_token_ttl: 3600

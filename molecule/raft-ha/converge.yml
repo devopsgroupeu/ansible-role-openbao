@@ -3,7 +3,9 @@
 # upgrade to 2.7.3 runs in verify.yml). openbao_raft_peers keeps its default,
 # groups['openbao'] (openbao1, openbao2, openbao3), so openbao1 is the
 # bootstrap node and the generated certificates carry every container name.
-# The verify plays re-include the role with the same vars.
+# KV version 2 is mounted and seeded through the API of the active node.
+# The verify plays re-include the role with the same cluster vars; only the
+# last one enables the KV stage again.
 
 - name: Converge
   hosts: all
@@ -39,6 +41,14 @@
 
     # Do not touch the OS trust store of the ephemeral containers.
     openbao_tls_install_ca_to_trust_store: false
+
+    # KV version 2 with one seeded entry: converge and idempotence run the
+    # kv_kubernetes stage from openbao1 while openbao1 is the active node;
+    # the last verify play runs it again with another node active.
+    openbao_kv_enabled: true
+    openbao_kv_seed:
+      platform/raft-ha:
+        token: molecule-raft-ha-seed
 
   tasks:
     - name: Include openbao role

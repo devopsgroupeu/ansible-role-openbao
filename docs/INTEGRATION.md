@@ -156,8 +156,9 @@ openbao_extra_config_hcl: |
   }
 ```
 
-A reload (SIGHUP: the role's reload after a generated certificate changed, or
-`systemctl reload openbao`) refreshes the certificate of this listener too.
+A reload (SIGHUP: the role's reload after a generated or content-written
+certificate changed, or `systemctl reload openbao`) refreshes the certificate
+of this listener too.
 Leave `openbao_telemetry_unauthenticated_metrics_access`
 false, so the API listener keeps requiring a token for metrics.
 
@@ -189,7 +190,40 @@ balancer) and add `authorization: { credentials_file: /etc/prometheus/openbao-to
 ## Kubernetes auth
 
 Lets workloads and the External Secrets Operator log in with their Kubernetes
-service account. Run against the cluster with an admin token:
+service account. The role sets this up when you enable it (stage
+`kv_kubernetes`, after init and unseal); a second run changes nothing:
+
+```yaml
+- name: Configure OpenBao for External Secrets
+  hosts: openbao
+  become: true
+  roles:
+    - role: devopsgroupeu.openbao
+      vars:
+        openbao_cluster_id: "openbao-prod"
+        openbao_init_encrypt_password_file: "{{ '~/.openbao-vault-pass' | expanduser }}"
+        # KV version 2 at secret/ (the default mount path).
+        openbao_kv_enabled: true
+        # Seeded once: a key that exists keeps its value.
+        openbao_kv_seed:
+          platform/grafana:
+            admin_password: "{{ vault_grafana_admin_password }}"
+        # Kubernetes auth at auth/kubernetes, the eso-read policy and the eso
+        # role for external-secrets/external-secrets.
+        openbao_kubernetes_auth_enabled: true
+        openbao_kubernetes_host: "https://10.0.0.10:6443"
+        openbao_kubernetes_ca_cert: "{{ lookup('ansible.builtin.file', 'files/kubernetes-ca.crt') }}"
+        # Optional: a token of your own once the root token is revoked.
+        # openbao_config_token: "{{ vault_openbao_admin_token }}"
+```
+
+Without `openbao_config_token` the role uses the root token from the init
+file. No reviewer JWT is set: each client's own JWT calls the TokenReview
+API, so bind the External Secrets service account to `system:auth-delegator`
+in the cluster. The variables are in
+[CONFIGURATION.md](CONFIGURATION.md#kv-and-kubernetes-auth-external-secrets).
+
+The same setup by hand, with an admin token:
 
 ```bash
 export BAO_ADDR=https://openbao.example.internal:8200
@@ -308,8 +342,10 @@ After the first successful run:
    operators, and log in with it. Include `sys/generate-root-token/*` in the
    admin policy: since OpenBao 2.6.0 generating a new root token needs an
    authenticated caller.
-4. **Revoke the root token.** The role never uses it, so later runs keep
-   working:
+4. **Revoke the root token.** The role uses it only for the KV and
+   Kubernetes auth stage, and only while `openbao_config_token` is empty, so
+   later runs keep working (set `openbao_config_token` first if you use that
+   stage):
 
    ```bash
    BAO_TOKEN=<root token> bao token revoke -self

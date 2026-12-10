@@ -1,13 +1,14 @@
 # Configuration Reference
 
-Full variable reference for the OpenBao role: all 113 variables, in the order
+Full variable reference for the OpenBao role: all 129 variables, in the order
 and sections of [`defaults/main.yml`](../defaults/main.yml). Every variable is
 validated by [`meta/argument_specs.yml`](../meta/argument_specs.yml) (1:1 with
 the defaults) and, before anything is installed, by the fail-closed checks of
 `tasks/validate.yml`; each failure message is explained in
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Every public variable is prefixed
 `openbao_`. Variables marked **Secret** have an empty default and must come
-from Ansible Vault; the role writes them only to `openbao.env`.
+from Ansible Vault; the role writes the seal secrets only to `openbao.env`,
+and sends the configuration token and the KV seed only in API requests.
 
 ---
 
@@ -24,6 +25,7 @@ from Ansible Vault; the role writes them only to `openbao.env`.
 - [Audit](#audit)
 - [systemd / permissions](#systemd--permissions)
 - [Service control](#service-control)
+- [KV and Kubernetes auth (External Secrets)](#kv-and-kubernetes-auth-external-secrets)
 - [Notes](#notes)
 
 ---
@@ -82,9 +84,12 @@ Path variables must be the same on every node of a cluster (see [Notes](#notes))
 | Variable | Default | Description |
 |---|---|---|
 | `openbao_tls_enabled` | `true` | TLS on the API listener. False renders `tls_disable = true` and `http://` addresses (dev/test only); the role never leaves both unset, which would make OpenBao start ACME. |
-| `openbao_tls_cert_file` | `"{{ openbao_tls_dir }}/openbao-cert.pem"` | Server certificate (full chain PEM). BYO: must exist on the host before the run; the role sets `root:root` and `openbao_tls_cert_mode`. |
+| `openbao_tls_cert_file` | `"{{ openbao_tls_dir }}/openbao-cert.pem"` | Server certificate (full chain PEM). BYO: must exist on the host before the run, or set `openbao_tls_cert_content`; the role sets `root:root` and `openbao_tls_cert_mode`. |
 | `openbao_tls_key_file` | `"{{ openbao_tls_dir }}/openbao-key.pem"` | Server private key; the role sets `root:openbao` and `openbao_tls_key_mode`. |
 | `openbao_tls_ca_file` | `"{{ openbao_tls_dir }}/openbao-ca.pem"` | CA bundle that issued the node certificates: `leader_ca_cert_file` of every `retry_join` block, CA of the role's own probes and of `operator init` (`BAO_CACERT`), and the file installed into the OS trust store. |
+| `openbao_tls_cert_content` | `""` | PEM content of the server certificate. When set, the role writes it to `openbao_tls_cert_file` (`root:root`, `openbao_tls_cert_mode`, `no_log`) and reloads a running OpenBao when it changed. The parent directory of `openbao_tls_cert_file` must exist (the role creates only `openbao_tls_dir`). Empty: the file must already be on the host. Not allowed with `openbao_tls_generate_certs`. |
+| `openbao_tls_key_content` | `""` | **Secret.** PEM content of the server private key, written to `openbao_tls_key_file` (`root:openbao`, `openbao_tls_key_mode`) the same way; its parent directory must exist. Source it from Ansible Vault. |
+| `openbao_tls_ca_content` | `""` | PEM content of the CA bundle, written to `openbao_tls_ca_file` (`root:root`, `openbao_tls_cert_mode`) the same way; its parent directory must exist. |
 | `openbao_tls_min_version` | `"tls12"` | Minimum TLS version: `tls12` or `tls13`. |
 | `openbao_tls_max_version` | `"tls13"` | Maximum TLS version: `tls12` or `tls13`; must not be below the minimum. |
 | `openbao_tls_cipher_suites` | `"TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305"` | TLS 1.2 cipher suites (GCM and ChaCha20 only). Rendered only when min and max are both `tls12`; TLS 1.3 suites are not configurable. |
@@ -295,13 +300,56 @@ only for a listener port below 1024). No `LimitNOFILE`, `LimitMEMLOCK` or
 
 ---
 
+## KV and Kubernetes auth (External Secrets)
+
+Post-init configuration through the HTTP API of the active node
+(`tasks/kv_kubernetes.yml`, tag `kv_kubernetes`), sent from the first started
+node after init, unseal and the rolling restart, and only when
+`openbao_kv_enabled` or `openbao_kubernetes_auth_enabled` is true. Every write follows a read and runs
+only when the stored state differs, so a second run reports no change. A
+mount path held by another engine or auth method is refused, never
+converted. Check mode skips this stage. The token and the seed values never
+appear in the output, also not with `-vvv`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `openbao_config_token` | `""` | **Secret.** Token for this stage, sent as `X-Vault-Token`. It needs to manage `sys/mounts`, `sys/auth`, `sys/policies/acl`, the auth mount and the KV mount. Empty = the root token from the init file at `openbao_init_output_path` (decrypted in memory with `openbao_init_encrypt_password_file`, cleared from the host variables at the end of the stage). Set it once the root token is revoked. |
+| `openbao_kv_enabled` | `false` | Mount KV version 2 at `openbao_kv_mount_path`. |
+| `openbao_kv_mount_path` | `"secret"` | Mount path of the KV version 2 engine, one path segment. |
+| `openbao_kv_seed` | `{}` | **Secret.** Entries to seed: entry path (relative to the mount, segments separated by `/`) to a map of keys and values, for example `{platform/grafana: {admin_password: ...}}`. Only missing keys are written: an entry that holds a key keeps its value, even when the seed value differs. A write keeps every stored key and uses check-and-set on the version that was read. A deleted latest version counts as missing. Needs `openbao_kv_enabled`. |
+| `openbao_kubernetes_auth_enabled` | `false` | Enable the Kubernetes auth method at `openbao_kubernetes_auth_mount_path`, write its config, the read policy and the role. |
+| `openbao_kubernetes_auth_mount_path` | `"kubernetes"` | Mount path of the Kubernetes auth method, one path segment. |
+| `openbao_kubernetes_host` | `""` | `https://` URL of the Kubernetes API that OpenBao calls for the TokenReview. Required with `openbao_kubernetes_auth_enabled`. No reviewer JWT is set, so each client's own JWT calls the TokenReview API: bind its service account to `system:auth-delegator`. |
+| `openbao_kubernetes_ca_cert` | `""` | PEM CA certificate of that API. Required with `openbao_kubernetes_auth_enabled`. |
+| `openbao_eso_policy_name` | `"eso-read"` | Name of the read policy: `read` on `<kv mount>/data/*`, `read` and `list` on `<kv mount>/metadata/*`. |
+| `openbao_eso_role_name` | `"eso"` | Name of the Kubernetes auth role for the External Secrets Operator. |
+| `openbao_eso_service_account_names` | `["external-secrets"]` | Service account names bound to the role. |
+| `openbao_eso_service_account_namespaces` | `["external-secrets"]` | Namespaces of those service accounts. |
+| `openbao_eso_token_ttl` | `3600` | Lifetime in seconds of the tokens the role issues. |
+
+The role owns `auth/<mount>/config`: when `openbao_kubernetes_host` or
+`openbao_kubernetes_ca_cert` differs from the stored config, it writes the
+whole config with only those two fields, so any field set by hand (for example
+`token_reviewer_jwt`, `disable_local_ca_jwt` or `issuer`) is reset to its
+default. A run that changes neither leaves those fields alone.
+
+The auth mount path, the policy and role names, the bound service accounts and
+namespaces and the token lifetime are variables although the defaults fit the
+External Secrets Helm chart: the consumer's `ClusterSecretStore` must name the
+same mount path and role, so the inventory states them once for both sides,
+and a cluster that installs External Secrets under another service account or
+namespace, or an OpenBao that serves several Kubernetes clusters (one auth
+mount per cluster), needs no change to the role.
+
+---
+
 ## Notes
 
 - **`become: true` at the play level.** The role sets no per-task `become`.
   Controller-side tasks (init file, password file) run on `localhost` with
   `become: false`, as the user who runs `ansible-playbook`.
 - **Validation runs before anything is installed.** The argument specs check
-  types and choices, then `tasks/validate.yml` checks 26 rules (formats,
+  types and choices, then `tasks/validate.yml` checks 30 rules (formats,
   cross-variable rules, required inputs per seal, fail-closed preconditions),
   also under `--tags`. With `rolespec_validate: false` the `validate.yml`
   checks still apply.
@@ -330,13 +378,17 @@ only for a listener port below 1024). No `LimitNOFILE`, `LimitMEMLOCK` or
   | Mode | Required |
   |---|---|
   | Every real run with `openbao_init: true` | `openbao_init_encrypt_password_file`, or `openbao_init_encrypt_output: false` |
-  | BYO TLS (the default) | certificate, key and CA on every node at the configured paths; SANs cover the host of `openbao_api_addr` and `openbao_tls_leader_servername` |
+  | BYO TLS (the default) | certificate, key and CA on every node at the configured paths, or as `openbao_tls_*_content`; SANs cover the host of `openbao_api_addr` and `openbao_tls_leader_servername` |
+  | `openbao_tls_generate_certs: true` | no `openbao_tls_*_content` |
   | `--limit` day-2 run | `openbao_raft_retry_join_api_addrs` with the API URLs of all members |
   | `static` | `openbao_seal_static_current_key_id`, `openbao_seal_static_current_key` |
   | `transit` | `openbao_seal_transit_address`, `openbao_seal_transit_token` |
   | `awskms` | `openbao_seal_awskms_kms_key_id` (credentials or an instance role) |
   | `azurekeyvault` | `openbao_seal_azurekeyvault_tenant_id`, `openbao_seal_azurekeyvault_vault_name`, `openbao_seal_azurekeyvault_key_name` (client id and secret, or a managed identity) |
   | `gcpckms` | `openbao_seal_gcpckms_project`, `openbao_seal_gcpckms_region`, `openbao_seal_gcpckms_key_ring`, `openbao_seal_gcpckms_crypto_key` |
+  | `openbao_kubernetes_auth_enabled: true` | `openbao_kubernetes_host`, `openbao_kubernetes_ca_cert` |
+  | `openbao_kv_seed` not empty | `openbao_kv_enabled: true` |
+  | `openbao_kv_enabled` or `openbao_kubernetes_auth_enabled` | `openbao_config_token`, or the init file with the root token at `openbao_init_output_path` |
 
 - **Path variables must be identical on all nodes.** The rolling restart runs
   from the first play host and delegates to each node, using that host's

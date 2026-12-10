@@ -13,7 +13,9 @@
 Production-ready Ansible role for installing and configuring **OpenBao** as a
 TLS-enabled Raft HA cluster with idempotent init and unseal (Shamir, static,
 transit, cloud KMS plugins), declarative audit, health-gated rolling
-restarts, systemd hardening and Prometheus telemetry.
+restarts, systemd hardening, Prometheus telemetry and, optionally, KV
+version 2 with seeded entries and Kubernetes auth for the External Secrets
+Operator.
 
 ---
 
@@ -92,10 +94,16 @@ and the whole group runs in one play: see
       vars:
         openbao_version: "2.7.3"
         openbao_cluster_id: "openbao-prod"
-        # BYO TLS (default): these files must exist on every node.
+        # BYO TLS (default): these files must exist on every node, or be
+        # passed as openbao_tls_*_content.
         openbao_tls_cert_file: /opt/openbao/tls/openbao-cert.pem
         openbao_tls_key_file: /opt/openbao/tls/openbao-key.pem
         openbao_tls_ca_file: /opt/openbao/tls/openbao-ca.pem
+        # Or pass the PEM text (for example from Ansible Vault) and the role
+        # writes those files with its owners and modes:
+        # openbao_tls_cert_content: "{{ vault_openbao_cert }}"
+        # openbao_tls_key_content: "{{ vault_openbao_key }}"
+        # openbao_tls_ca_content: "{{ vault_openbao_ca }}"
         openbao_init_key_shares: 5
         openbao_init_key_threshold: 3
         openbao_init_encrypt_password_file: "{{ '~/.openbao-vault-pass' | expanduser }}"
@@ -127,6 +135,31 @@ Each certificate needs the SAN `DNS:openbao.cluster.internal`
         openbao_init_encrypt_password_file: "{{ '~/.openbao-vault-pass' | expanduser }}"
 ```
 
+### KV and Kubernetes auth for External Secrets
+
+```yaml
+- name: Deploy OpenBao with KV and Kubernetes auth
+  hosts: openbao
+  become: true
+  roles:
+    - role: devopsgroupeu.openbao
+      vars:
+        openbao_cluster_id: "openbao-prod"
+        openbao_init_encrypt_password_file: "{{ '~/.openbao-vault-pass' | expanduser }}"
+        openbao_kv_enabled: true                 # KV version 2 at secret/
+        openbao_kv_seed:                         # only missing keys are written
+          platform/grafana:
+            admin_password: "{{ vault_grafana_admin_password }}"
+        openbao_kubernetes_auth_enabled: true    # auth/kubernetes, eso-read policy, eso role
+        openbao_kubernetes_host: "https://10.0.0.10:6443"
+        openbao_kubernetes_ca_cert: "{{ lookup('ansible.builtin.file', 'files/kubernetes-ca.crt') }}"
+```
+
+The stage runs through the HTTP API after init and unseal, with
+`openbao_config_token` or, while that is empty, the root token from the init
+file. See [INTEGRATION.md](docs/INTEGRATION.md#kubernetes-auth) for the
+External Secrets `ClusterSecretStore`.
+
 [`examples/autounseal_transit.yml`](examples/autounseal_transit.yml) shows the
 unsealer prerequisites (transit key, policy, periodic orphan token);
 [`examples/autounseal_awskms.yml`](examples/autounseal_awskms.yml) does the same
@@ -155,7 +188,7 @@ See `examples/` for all complete playbooks.
   `openbao_raft_retry_join_api_addrs` with the API URLs of all members; the
   role refuses otherwise. Initialization always needs the whole group.
 - **`--tags`:** every stage has a tag (`install`, `config`, `tls`, `service`,
-  `init_unseal`, `restart`); it reaches the tasks when the role is used through
+  `init_unseal`, `restart`, `kv_kubernetes`); it reaches the tasks when the role is used through
   `roles:` or `import_role`.
 - **Maintenance:** `openbao_service_state: stopped` on one host stops that
   node; the others are still converged and unsealed, but no rolling restart
@@ -178,7 +211,7 @@ See `examples/` for all complete playbooks.
 
 ## Role variables
 
-All 113 variables are documented in full in
+All 129 variables are documented in full in
 **[`docs/CONFIGURATION.md`](docs/CONFIGURATION.md)**. Every variable is
 prefixed `openbao_`, declared in `defaults/main.yml`, and validated by
 `meta/argument_specs.yml` (1:1 mapping) and, before anything is installed,
@@ -191,6 +224,7 @@ Key variables to be aware of:
 | `openbao_version` | `"2.7.3"` | Exact pin, minimum 2.7.2; a change is a health-gated rolling upgrade |
 | `openbao_install_method` | `"package"` | `package` (signed pkgs.openbao.org) or `binary` (verified release tarball) |
 | `openbao_tls_generate_certs` | `false` | **BYO TLS by default**; `true` generates a CA and node certificates (dev/test only) |
+| `openbao_tls_{cert,key,ca}_content` | `""` | BYO PEM text; the role writes it to `openbao_tls_*_file` with its owners and modes (`no_log`). Not with generated certificates |
 | `openbao_tls_leader_servername` | `"openbao.cluster.internal"` | Must be a DNS SAN on every node certificate |
 | `openbao_api_addr` | `https://<default IPv4>:8200` | Advertised address and probe target of each node; the certificate must cover its host |
 | `openbao_raft_peers` | `groups['openbao']` | All members; a differently named group is refused when it would split the cluster |
@@ -204,6 +238,10 @@ Key variables to be aware of:
 | `openbao_systemd_hardening` | `true` | Role sandboxing directives on top of the upstream unit |
 | `openbao_service_state` | `"started"` | `stopped` for maintenance: no init, unseal or restart |
 | `openbao_config_only` | `false` | Render-only mode (used by the `render` scenario) |
+| `openbao_kv_enabled` | `false` | Mount KV version 2 at `openbao_kv_mount_path` (`secret`) |
+| `openbao_kv_seed` | `{}` | KV entries to seed; only missing keys are written, values never logged |
+| `openbao_kubernetes_auth_enabled` | `false` | Kubernetes auth (`openbao_kubernetes_host`, `openbao_kubernetes_ca_cert`), read policy and role for External Secrets |
+| `openbao_config_token` | `""` | Token for the KV and Kubernetes auth stage; empty = root token from the init file |
 
 ---
 
@@ -213,12 +251,15 @@ Key variables to be aware of:
 
 TLS is **on by default** (minimum TLS 1.2, no client certificate requests).
 Supply BYO certificates (the default) with the SAN
-`openbao_tls_leader_servername` and the host of each node's `openbao_api_addr`.
+`openbao_tls_leader_servername` and the host of each node's `openbao_api_addr`,
+as files on the nodes or as `openbao_tls_*_content` (written by the role,
+reloaded when changed).
 **Generated mode (`openbao_tls_generate_certs: true`) copies the CA private key
 to every node**; use it for dev/test only. The role re-signs and reloads
-(SIGHUP, no restart) the generated certificates it manages. When you rotate BYO
-files, run `systemctl reload openbao` on each node, or set `tls_auto_reload:
-true` in `openbao_listener_extra_parameters`. A reload re-reads all of
+(SIGHUP, no restart) the generated certificates it manages, and BYO content
+passed as `openbao_tls_*_content` when it changed. When you rotate BYO files
+placed outside the role, run `systemctl reload openbao` on each node, or set
+`tls_auto_reload: true` in `openbao_listener_extra_parameters`. A reload re-reads all of
 `openbao.hcl`, not only the certificates (see
 [Rolling restart and the restart marker](#rolling-restart-and-the-restart-marker)).
 
@@ -253,10 +294,14 @@ auto-unseal seal.
 
 ### Root token
 
-**The role never reads or uses the root token** after init: cluster checks use
-the unauthenticated `sys/seal-status`, `sys/leader` and `sys/health` endpoints.
-Set up your own auth method and an admin policy, then revoke the root token
-(`bao token revoke -self`); later runs keep converging, unsealing and
+**The role does not use the root token for the cluster itself** after init:
+cluster checks use the unauthenticated `sys/seal-status`, `sys/leader` and
+`sys/health` endpoints. Only the optional KV and Kubernetes auth stage needs a
+token: `openbao_config_token`, or, while that is empty, the root token read
+from the init file (decrypted in memory, cleared from the host variables at
+the end of the stage). Set up your own auth method and an admin policy, then
+revoke the root token (`bao token revoke -self`) and, if you use that stage,
+set `openbao_config_token`; later runs keep converging, unsealing and
 restarting. Since OpenBao 2.6.0 generating a new root token needs an
 authenticated caller, so keep an admin login that may use
 `sys/generate-root-token/*`.
@@ -360,7 +405,9 @@ binary do not exist yet).
 Unseal and recovery keys, the root token, the transit token, AWS and Azure
 credentials and the static seal key never appear in Ansible output or in
 `openbao.hcl`; on the targets they exist only in `openbao.env` and the service
-environment. By design some secrets still live on the targets: **TLS private
+environment. `openbao_config_token` and the `openbao_kv_seed` values never
+appear in Ansible output either (also not with `-vvv`); they only go into
+API requests. By design some secrets still live on the targets: **TLS private
 keys** (the node key on every node, and in generated mode also the CA key on
 every node), the **GCP credentials JSON** at `openbao_seal_gcpckms_credentials`
 (managed by you), and the **environment of KMS plugin processes**, which
@@ -398,10 +445,16 @@ molecule test -s negative
 # signing key pin
 molecule test -s autounseal
 
+# Single node: KV version 2, Kubernetes auth, External Secrets policy and
+# role, KV seeding (missing keys only, no values in -vvv output, with the
+# root token from the init file and with an explicit token after the root
+# token was revoked)
+molecule test -s kubernetes
+
 # Three nodes: 2.7.2 to 2.7.3 rolling upgrade, quorum check, healing after a
 # failed run, one member in maintenance, serial and free strategy refused,
 # node replacement with remove-peer, inventory group guard, one cluster per
-# play
+# play, KV seeding through the active node when it is not the first node
 molecule test -s raft-ha
 ```
 
@@ -412,8 +465,8 @@ failure). The images default to `debian12`; set
 CI pipeline (`ci.yml`) runs on every push and pull request to `main` and
 `develop`: `yamllint` and `ansible-lint --profile production`, then the
 `default` smoke test on `debian12`, `ubuntu2404`, `debian13` and
-`rockylinux9`, and `render`, `day2`, `negative`, `autounseal` and `raft-ha`
-once on `debian12`, because what they test does not depend on the
+`rockylinux9`, and `render`, `day2`, `negative`, `autounseal`, `kubernetes`
+and `raft-ha` once on `debian12`, because what they test does not depend on the
 distribution. `MOLECULE_DISTRO=rockylinux9 molecule test -s default` runs
 the EL 9 package path (`dnf`,
 `yum_repository`, `rpm_key`), while the SELinux tasks (`semanage fcontext`,
@@ -431,14 +484,14 @@ expects.
 
 ```
 ansible-role-openbao/
-|-- defaults/main.yml              # 113 public variables
+|-- defaults/main.yml              # 129 public variables
 |-- vars/main.yml                  # internal variables (OS-family maps, plugin names)
 |-- meta/main.yml                  # Galaxy metadata
-|-- meta/argument_specs.yml        # 1:1 with defaults (113 options)
+|-- meta/argument_specs.yml        # 1:1 with defaults (129 options)
 |-- handlers/main.yml              # reload openbao (certificate changes)
 |-- tasks/
 |   |-- main.yml                   # orchestrator
-|   |-- validate.yml               # fail-closed input checks (26 rules)
+|   |-- validate.yml               # fail-closed input checks (30 rules)
 |   |-- facts.yml                  # API and retry_join addresses, --limit guard
 |   |-- install.yml                # dependencies, signing key, method dispatch, plugin
 |   |-- install_package.yml        # pkgs.openbao.org (deb822 / dnf), no downgrade, hold
@@ -447,20 +500,23 @@ ansible-role-openbao/
 |   |-- config.yml                 # directories, guards, openbao.env, openbao.hcl, unit, marker
 |   |-- tls.yml                    # generated or BYO certificates, OS trust store
 |   |-- tls_generate.yml           # community.crypto CA and node certificates
-|   |-- tls_byo.yml                # existence check, owner and mode
+|   |-- tls_byo.yml                # write from content, existence check, owner and mode
 |   |-- service.yml                # start and enable openbao.service
 |   |-- probe.yml                  # unauthenticated seal-status and leader probes
 |   |-- load_keys.yml              # unseal keys from the controller init file
 |   |-- init_unseal.yml            # init, encrypted persist, unseal, formation check
 |   |-- restart.yml                # restart order, leader last
-|   `-- restart_node.yml           # quorum check, restart, unseal, health gate
+|   |-- restart_node.yml           # quorum check, restart, unseal, health gate
+|   |-- kv_kubernetes.yml          # KV v2, Kubernetes auth, External Secrets policy and role
+|   |-- kv_seed.yml                # seed one KV entry, missing keys only
+|   `-- api_request.yml            # one authenticated API request, no_log
 |-- templates/
 |   |-- openbao.hcl.j2             # server config
 |   |-- audit.hcl.j2               # declarative audit device between marker lines
 |   |-- openbao.env.j2             # the only file with secrets
 |   |-- openbao.service.j2         # hardened unit
 |   `-- logrotate.j2               # audit log rotation
-|-- molecule/{render,default,day2,negative,autounseal,raft-ha}/
+|-- molecule/{render,default,day2,negative,autounseal,kubernetes,raft-ha}/
 |-- examples/{single_node,raft_cluster,autounseal_transit,autounseal_awskms}.yml
 |   `-- inventory/openbao_cluster.yml
 |-- docs/{ARCHITECTURE,CONFIGURATION,INTEGRATION,TROUBLESHOOTING}.md

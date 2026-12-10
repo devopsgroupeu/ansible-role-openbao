@@ -61,7 +61,8 @@ flowchart TD
   never changes on a node with data; the role refuses the change.
 - The controller holds the only copy of the init output written by the role.
   On Shamir clusters later runs read the unseal keys from it; the root token in
-  the same file is never used by the role.
+  the same file is used only by the optional KV and Kubernetes auth stage, and
+  only while `openbao_config_token` is empty.
 - Auto-unseal (`openbao_seal_type`: `static`, `transit`, `awskms`,
   `azurekeyvault`, `gcpckms`) adds an external dependency that every node needs
   at each start: the unsealer cluster or the cloud KMS. The cloud seals run as
@@ -93,6 +94,7 @@ restart.
 | 6 | `service.yml`, then flush handlers | `service` | not `openbao_config_only` |
 | 7 | `init_unseal.yml` | `init_unseal` | not config-only and `openbao_service_state: started` |
 | 8 | `restart.yml` | `restart` | not config-only and `openbao_service_state: started` |
+| 9 | `kv_kubernetes.yml` (with `kv_seed.yml`, `api_request.yml`) | `kv_kubernetes` | not config-only, not check mode, `openbao_service_state: started`, and `openbao_kv_enabled` or `openbao_kubernetes_auth_enabled`; sent from the first started node to the active node |
 
 ```mermaid
 sequenceDiagram
@@ -151,8 +153,16 @@ sequenceDiagram
 - Cluster state comes only from the unauthenticated HTTP API
   (`sys/seal-status`, `sys/leader`, `sys/health`) through `uri` with the CA in
   `openbao_tls_ca_file`. The CLI runs only for `operator init`, with `BAO_ADDR`
-  and `BAO_CACERT`; the role never sets `BAO_TOKEN` and never uses the root
-  token, so revoking it after bootstrap does not break later runs.
+  and `BAO_CACERT`; the role never sets `BAO_TOKEN`. Cluster operations never
+  use the root token, so revoking it after bootstrap does not break later
+  runs; only the optional `kv_kubernetes` stage needs a token
+  (`openbao_config_token`, or the root token while that is empty).
+- The `kv_kubernetes` stage talks to the API of the active node (its
+  `leader_address` from `sys/leader`) with `uri` and `no_log`, one request at
+  a time (`api_request.yml`): KV version 2, the Kubernetes auth
+  method and config, the External Secrets policy and role, then the seed
+  entries. Each write follows a read and runs only when the state differs.
+  Seeding writes only missing keys, with check-and-set on the version read.
 - Init runs only when every member answered "not initialized" and the whole
   cluster is in the play (`openbao_init`). The init output is encrypted before
   it touches the controller disk (`openbao_init_encrypt_output`,

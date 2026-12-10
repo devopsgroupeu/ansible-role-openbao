@@ -5,7 +5,9 @@
 # 2.7.3 with a health-gated rolling restart, refuses a restart that would cost
 # quorum, heals, converges with one member in maintenance, refuses serial and
 # the free strategy, replaces a node (remove-peer, empty data directory) and
-# checks the peers fallback guard.
+# checks the peers fallback guard. Converge also mounts and seeds KV version 2
+# through the active node; the last verify play steps openbao1 down and runs
+# that stage again with another node active.
 #
 # All three platforms share the named Docker network openbao-raft-ha-net, so
 # the container names resolve through Docker's embedded DNS; openbao_api_addr,

@@ -49,3 +49,15 @@
     - not openbao_config_only | bool
     - openbao_service_state == 'started'
   tags: restart
+
+# KV version 2, Kubernetes auth for the External Secrets Operator and KV
+# seeding through the API, once the cluster is unsealed and no restart is
+# pending. Skipped in check mode: the API writes cannot be simulated.
+- name: Configure KV and Kubernetes auth
+  ansible.builtin.include_tasks: kv_kubernetes.yml
+  when:
+    - not openbao_config_only | bool
+    - openbao_service_state == 'started'
+    - not ansible_check_mode
+    - openbao_kv_enabled | bool or openbao_kubernetes_auth_enabled | bool
+  tags: kv_kubernetes

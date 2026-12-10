@@ -1,0 +1,297 @@
+---
+# ==============================================================================
+# KV version 2, the Kubernetes auth method, the read policy and role for the
+# External Secrets Operator, and KV seeding, through the HTTP API of the
+# active node, from the first started node (api_request.yml). Included by
+# main.yml after init, unseal and the rolling restart, when
+# openbao_kv_enabled or openbao_kubernetes_auth_enabled is true. Every write follows a read and
+# runs only when the stored state differs, so a second run reports no
+# change. A mount path used by another engine or auth method is refused,
+# never converted. The token is openbao_config_token, or the root token from
+# the controller init file; it and the seed values stay out of the output.
+# ==============================================================================
+
+- name: Configure KV and Kubernetes auth through the API
+  when: inventory_hostname == __openbao_started_hosts | first
+  tags: kv_kubernetes
+  block:
+    # ---------------------------------------------------------------------------
+    # Token: openbao_config_token, or root_token from the init file (read and
+    # decrypted in memory like load_keys.yml reads the unseal keys).
+    # ---------------------------------------------------------------------------
+
+    - name: Stat the controller init file for the root token
+      ansible.builtin.stat:
+        path: "{{ openbao_init_output_path }}"
+      register: __openbao_cfg_init_stat
+      delegate_to: localhost
+      become: false
+      when: openbao_config_token | length == 0
+      tags: kv_kubernetes
+
+    - name: Assert a token is available for the API configuration
+      ansible.builtin.assert:
+        that:
+          - openbao_config_token | length > 0 or __openbao_cfg_init_stat['stat']['exists']
+        fail_msg: >-
+          No token for the KV and Kubernetes auth configuration.
+          openbao_config_token is empty and there is no init file at
+          {{ openbao_init_output_path }} on the controller to read the root
+          token from. Set openbao_config_token (from Ansible Vault) to a token
+          that may manage sys/mounts, sys/auth, sys/policies/acl and the
+          mounts, or point openbao_init_output_path at the init file of this
+          cluster.
+        quiet: true
+      tags: kv_kubernetes
+
+    - name: Read the controller init file for the root token
+      ansible.builtin.slurp:
+        src: "{{ openbao_init_output_path }}"
+      register: __openbao_cfg_init_raw
+      delegate_to: localhost
+      become: false
+      no_log: true
+      when: openbao_config_token | length == 0
+      tags: kv_kubernetes
+
+    - name: Record the configuration token
+      ansible.builtin.set_fact:
+        __openbao_cfg_token: >-
+          {{ openbao_config_token if openbao_config_token | length > 0 else
+             ((__openbao_cfg_init_text | ansible.builtin.unvault(lookup('ansible.builtin.file', openbao_init_encrypt_password_file) | trim)
+               if __openbao_cfg_init_text.startswith('$ANSIBLE_VAULT') else __openbao_cfg_init_text) | from_json)['root_token'] | default('') }}
+      vars:
+        __openbao_cfg_init_text: "{{ __openbao_cfg_init_raw['content'] | b64decode }}"
+      no_log: true
+      tags: kv_kubernetes
+
+    # Only names, never the value: the token goes into a request header.
+    - name: Assert the configuration token is one non-empty line
+      ansible.builtin.assert:
+        that:
+          - __openbao_cfg_token | length > 0
+          - __openbao_cfg_token is not search('[\\n\\r\\x00]')
+        fail_msg: >-
+          Unusable token for the KV and Kubernetes auth configuration.
+          The token from {{ 'openbao_config_token' if openbao_config_token | length > 0 else 'the init file at ' ~ openbao_init_output_path }}
+          is empty or contains a line break or NUL character (value not
+          shown). Strip the trailing newline (for example from a file lookup)
+          and re-run.
+        quiet: true
+      tags: kv_kubernetes
+
+    # Every request goes to the active node, so a read right after a write
+    # never sees an older state on a standby.
+    - name: Read the active node address
+      ansible.builtin.uri:
+        url: "{{ __openbao_api_addr }}/v1/sys/leader"
+        validate_certs: true
+        ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+        status_code: 200
+      register: __openbao_cfg_leader
+      until: __openbao_cfg_leader is succeeded and __openbao_cfg_leader['json']['leader_address'] | default('') | length > 0
+      retries: 12
+      delay: 5
+      check_mode: false
+      tags: kv_kubernetes
+
+    - name: Record the active node address
+      ansible.builtin.set_fact:
+        __openbao_cfg_addr: "{{ __openbao_cfg_leader['json']['leader_address'] }}"
+      tags: kv_kubernetes
+
+    # ---------------------------------------------------------------------------
+    # KV version 2.
+    # ---------------------------------------------------------------------------
+
+    - name: Configure the KV version 2 mount
+      when: openbao_kv_enabled | bool
+      tags: kv_kubernetes
+      block:
+        - name: Read the secrets engines
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: GET
+            __openbao_req_path: sys/mounts
+          tags: kv_kubernetes
+
+        - name: Record the engine at the KV mount path
+          ansible.builtin.set_fact:
+            __openbao_cfg_kv_mount: "{{ __openbao_resp['json']['data'][openbao_kv_mount_path ~ '/'] | default({}) }}"
+          tags: kv_kubernetes
+
+        - name: Assert the KV mount path is free or holds KV version 2
+          ansible.builtin.assert:
+            that:
+              - >-
+                __openbao_cfg_kv_mount | length == 0 or
+                (__openbao_cfg_kv_mount['type'] == 'kv'
+                 and (__openbao_cfg_kv_mount['options'] | default({}, true))['version'] | default('1') | string == '2')
+            fail_msg: >-
+              The KV mount path is used by another secrets engine.
+              {{ openbao_kv_mount_path }}/ holds a
+              '{{ __openbao_cfg_kv_mount['type'] | default('') }}' engine
+              (options {{ __openbao_cfg_kv_mount['options'] | default({}) | to_json }}),
+              not KV version 2. The role never converts or replaces an engine:
+              choose another openbao_kv_mount_path, or upgrade or move the
+              engine by hand.
+            quiet: true
+          tags: kv_kubernetes
+
+        - name: Mount KV version 2
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: POST
+            __openbao_req_path: "sys/mounts/{{ openbao_kv_mount_path }}"
+            __openbao_req_body:
+              type: kv
+              options:
+                version: "2"
+          when: __openbao_cfg_kv_mount | length == 0
+          tags: kv_kubernetes
+
+    # ---------------------------------------------------------------------------
+    # Kubernetes auth method, read policy and role.
+    # ---------------------------------------------------------------------------
+
+    - name: Configure the Kubernetes auth method
+      when: openbao_kubernetes_auth_enabled | bool
+      tags: kv_kubernetes
+      block:
+        - name: Read the auth methods
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: GET
+            __openbao_req_path: sys/auth
+          tags: kv_kubernetes
+
+        - name: Record the auth method at the Kubernetes auth mount path
+          ansible.builtin.set_fact:
+            __openbao_cfg_auth_mount: "{{ __openbao_resp['json']['data'][openbao_kubernetes_auth_mount_path ~ '/'] | default({}) }}"
+          tags: kv_kubernetes
+
+        - name: Assert the Kubernetes auth mount path is free or holds Kubernetes auth
+          ansible.builtin.assert:
+            that:
+              - __openbao_cfg_auth_mount | length == 0 or __openbao_cfg_auth_mount['type'] == 'kubernetes'
+            fail_msg: >-
+              The Kubernetes auth mount path is used by another auth method.
+              auth/{{ openbao_kubernetes_auth_mount_path }}/ holds a
+              '{{ __openbao_cfg_auth_mount['type'] | default('') }}' method.
+              The role never replaces an auth method: choose another
+              openbao_kubernetes_auth_mount_path, or disable that method by
+              hand.
+            quiet: true
+          tags: kv_kubernetes
+
+        - name: Enable the Kubernetes auth method
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: POST
+            __openbao_req_path: "sys/auth/{{ openbao_kubernetes_auth_mount_path }}"
+            __openbao_req_body:
+              type: kubernetes
+          when: __openbao_cfg_auth_mount | length == 0
+          tags: kv_kubernetes
+
+        - name: Read the Kubernetes auth config
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: GET
+            __openbao_req_path: "auth/{{ openbao_kubernetes_auth_mount_path }}/config"
+            __openbao_req_status: [200, 204, 404]
+          tags: kv_kubernetes
+
+        - name: Record the stored Kubernetes auth config
+          ansible.builtin.set_fact:
+            __openbao_cfg_k8s_config: "{{ (__openbao_resp['json'] | default({}))['data'] | default({}, true) }}"
+          tags: kv_kubernetes
+
+        # The CA is sent with a final newline, which the API requires; the
+        # comparison ignores surrounding whitespace.
+        - name: Write the Kubernetes auth config
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: POST
+            __openbao_req_path: "auth/{{ openbao_kubernetes_auth_mount_path }}/config"
+            __openbao_req_body:
+              kubernetes_host: "{{ openbao_kubernetes_host }}"
+              kubernetes_ca_cert: "{{ openbao_kubernetes_ca_cert | trim ~ '\n' }}"
+          when: >-
+            __openbao_cfg_k8s_config['kubernetes_host'] | default('') != openbao_kubernetes_host
+            or __openbao_cfg_k8s_config['kubernetes_ca_cert'] | default('') | trim != openbao_kubernetes_ca_cert | trim
+          tags: kv_kubernetes
+
+        - name: Read the External Secrets policy
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: GET
+            __openbao_req_path: "sys/policies/acl/{{ openbao_eso_policy_name }}"
+            __openbao_req_status: [200, 404]
+          tags: kv_kubernetes
+
+        - name: Record the stored External Secrets policy
+          ansible.builtin.set_fact:
+            __openbao_cfg_policy: "{{ ((__openbao_resp['json'] | default({}))['data'] | default({}, true))['policy'] | default('') }}"
+          tags: kv_kubernetes
+
+        - name: Write the External Secrets policy
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: PUT
+            __openbao_req_path: "sys/policies/acl/{{ openbao_eso_policy_name }}"
+            __openbao_req_body:
+              policy: "{{ __openbao_eso_policy }}"
+          when: __openbao_cfg_policy | trim != __openbao_eso_policy | trim
+          tags: kv_kubernetes
+
+        - name: Read the External Secrets role
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: GET
+            __openbao_req_path: "auth/{{ openbao_kubernetes_auth_mount_path }}/role/{{ openbao_eso_role_name }}"
+            __openbao_req_status: [200, 404]
+          tags: kv_kubernetes
+
+        - name: Record the stored External Secrets role settings
+          ansible.builtin.set_fact:
+            __openbao_cfg_role: >-
+              {{ (__openbao_resp['json'] | default({}))['data'] | default({}, true) | dict2items
+                 | selectattr('key', 'in', __openbao_eso_role | list) | items2dict }}
+          tags: kv_kubernetes
+
+        - name: Write the External Secrets role
+          ansible.builtin.include_tasks: api_request.yml
+          vars:
+            __openbao_req_method: POST
+            __openbao_req_path: "auth/{{ openbao_kubernetes_auth_mount_path }}/role/{{ openbao_eso_role_name }}"
+            __openbao_req_body: "{{ __openbao_eso_role }}"
+          when: __openbao_cfg_role != __openbao_eso_role
+          tags: kv_kubernetes
+
+    # ---------------------------------------------------------------------------
+    # KV seeding, one entry at a time (kv_seed.yml). The label shows the entry
+    # path only.
+    # ---------------------------------------------------------------------------
+
+    - name: Seed the KV entries
+      ansible.builtin.include_tasks: kv_seed.yml
+      loop: "{{ openbao_kv_seed | dict2items }}"
+      loop_control:
+        loop_var: __openbao_seed_entry
+        label: "{{ __openbao_seed_entry['key'] }}"
+      when: openbao_kv_enabled | bool
+      tags: kv_kubernetes
+
+  # no_log protects the tasks above, not later consumers: clear the token, the
+  # init file content and the last API response (it may hold seed values).
+  always:
+    - name: Clear the token and the API responses from the host variables
+      ansible.builtin.set_fact:
+        __openbao_cfg_token: ""
+        __openbao_cfg_init_raw: {}
+        __openbao_resp: {}
+        __openbao_seed_stored: {}
+        __openbao_seed_missing: {}
+      no_log: true
+      tags: kv_kubernetes

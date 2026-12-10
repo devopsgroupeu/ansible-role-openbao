@@ -1,0 +1,69 @@
+---
+# Converge for the kubernetes scenario: the single-node setup of the default
+# scenario plus KV v2, the Kubernetes auth method, the External Secrets read
+# policy and role, and two seeded KV entries. No openbao_config_token: the
+# role reads the root token from the encrypted init file. verify.yml runs
+# this playbook again as a separate process with extra vars.
+
+- name: Converge
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    # One Shamir share is enough for a single-node test cluster.
+    openbao_init_key_shares: 1
+
+    # Threshold must not exceed the share count.
+    openbao_init_key_threshold: 1
+
+    # Throwaway Ansible Vault password file created by prepare.yml.
+    openbao_init_encrypt_password_file: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/vault-pass.txt"
+
+    # Keep the init output in the ephemeral directory Molecule prunes.
+    openbao_init_output_path: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/openbao_init.json"
+
+    # Fixed cluster id instead of the inventory-derived default.
+    openbao_cluster_id: molecule-kubernetes
+
+    # No pre-placed certificates in the container: generate a CA and node cert.
+    openbao_tls_generate_certs: true
+
+    # Loopback API address: the generated certificate covers 127.0.0.1.
+    openbao_api_addr: "https://127.0.0.1:8200"
+
+    # Loopback cluster address for the single-node container.
+    openbao_cluster_addr: "https://127.0.0.1:8201"
+
+    # Single-node cluster.
+    openbao_raft_peers:
+      - openbao-kubernetes
+
+    # Do not touch the OS trust store of the ephemeral container.
+    openbao_tls_install_ca_to_trust_store: false
+
+    # KV v2 at a non-default mount path.
+    openbao_kv_enabled: true
+    openbao_kv_mount_path: kv
+
+    # Kubernetes auth against an API address that does not need to exist:
+    # writing the config does not contact the cluster.
+    openbao_kubernetes_auth_enabled: true
+    openbao_kubernetes_host: "https://10.0.0.10:6443"
+    openbao_kubernetes_ca_cert: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') ~ '/kubernetes-ca.pem') }}"
+
+    # Non-default External Secrets settings, so verify.yml sees them applied.
+    openbao_eso_role_name: external-secrets
+    openbao_eso_token_ttl: 1800
+
+    # Seeded entries; verify.yml looks for these values in the output.
+    openbao_kv_seed:
+      platform/rustfs-longhorn:
+        access_key: molecule-seed-access-6f1c
+        secret_key: molecule-seed-secret-6f1c
+      platform/grafana:
+        admin_password: molecule-seed-grafana-6f1c
+
+  tasks:
+    - name: Include openbao role
+      ansible.builtin.include_role:
+        name: ansible-role-openbao

@@ -72,6 +72,10 @@ jobs:
           # autounseal - verified binary install, static seal, KMS plugin install
           - scenario: autounseal
             distro: debian12
+          # kubernetes - KV v2, Kubernetes auth, External Secrets policy and
+          # role, KV seeding (missing keys only, no values in the output)
+          - scenario: kubernetes
+            distro: debian12
           # raft-ha - three nodes: upgrade, rolling restart, quorum check,
           # node replacement
           - scenario: raft-ha

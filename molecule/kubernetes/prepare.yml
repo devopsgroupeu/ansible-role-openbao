@@ -1,0 +1,64 @@
+---
+# Prepare the kubernetes container: bootstrap Python and gather facts, then
+# create the controller-side test files in the Molecule ephemeral directory
+# (pruned after every full sequence): the Ansible Vault password for the init
+# output and a throwaway CA certificate that stands in for the Kubernetes API
+# CA. force: false and creates keep the values stable across converge,
+# idempotence and verify.
+
+- name: Prepare kubernetes container
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Detect available package manager
+      ansible.builtin.raw: command -v apt-get >/dev/null 2>&1 && echo apt || echo dnf
+      register: __verify_pkg_mgr
+      changed_when: false
+
+    - name: Bootstrap Python (Debian/Ubuntu)
+      ansible.builtin.raw: >-
+        apt-get update -qq &&
+        apt-get install -y -qq --no-install-recommends python3 python3-apt
+      changed_when: true
+      when: "'apt' in __verify_pkg_mgr['stdout']"
+
+    - name: Bootstrap Python (RHEL/Rocky)
+      ansible.builtin.raw: >-
+        dnf install -y python3
+      changed_when: true
+      when: "'dnf' in __verify_pkg_mgr['stdout']"
+
+    - name: Gather facts after bootstrap
+      ansible.builtin.setup:
+
+    - name: Create the controller-side Ansible Vault password file
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']) }}"
+        dest: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/vault-pass.txt"
+        force: false
+        mode: "0600"
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+    - name: Create a throwaway Kubernetes API CA certificate
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - rsa:2048
+          - -nodes
+          - -subj
+          - /CN=molecule-kubernetes-ca
+          - -days
+          - "30"
+          - -keyout
+          - "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/kubernetes-ca.key"
+          - -out
+          - "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/kubernetes-ca.pem"
+        creates: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/kubernetes-ca.pem"
+      run_once: true
+      delegate_to: localhost
+      become: false

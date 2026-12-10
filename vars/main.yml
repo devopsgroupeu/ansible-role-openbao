@@ -121,3 +121,30 @@ __openbao_seal_types:
   - awskms
   - azurekeyvault
   - gcpckms
+
+# Read policy for the External Secrets Operator (kv_kubernetes.yml): entries
+# and their metadata of the KV version 2 mount, nothing else.
+__openbao_eso_policy: |
+  path "{{ openbao_kv_mount_path }}/data/*" {
+    capabilities = ["read"]
+  }
+  path "{{ openbao_kv_mount_path }}/metadata/*" {
+    capabilities = ["read", "list"]
+  }
+
+# Body of the External Secrets role; kv_kubernetes.yml writes it when the
+# stored role differs in any of these keys.
+__openbao_eso_role:
+  bound_service_account_names: "{{ openbao_eso_service_account_names }}"
+  bound_service_account_namespaces: "{{ openbao_eso_service_account_namespaces }}"
+  token_policies:
+    - "{{ openbao_eso_policy_name }}"
+  token_ttl: "{{ openbao_eso_token_ttl | int }}"
+
+# Statuses after which api_request.yml repeats an OpenBao API request (up to
+# 5 times, 2 seconds apart). -1 means no answer (connection refused, reset or
+# timed out). A write is repeated only on a status OpenBao returns before it
+# applies the request, so a repeat can never apply it twice.
+__openbao_api_retry_status:
+  read: [-1, 400, 429, 500, 502, 503]
+  write: [429, 503]
