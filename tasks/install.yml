@@ -4,6 +4,9 @@
 # install method (package or release tarball), the KMS plugin of a cloud
 # seal, the restart marker after a software change.
 # Included by main.yml unless openbao_config_only.
+# Every download and package install, here and in the included files, retries
+# a transient network error (until/retries/delay);
+# .github/scripts/check_tasks.py enforces it in CI.
 # ==============================================================================
 
 - name: Install prerequisite packages (Debian/Ubuntu)
@@ -12,6 +15,10 @@
     state: present
     update_cache: true
     cache_valid_time: 3600
+  register: __openbao_deps_apt
+  until: __openbao_deps_apt is succeeded
+  retries: 5
+  delay: 10
   when: ansible_facts['os_family'] == 'Debian'
   tags: install
 
@@ -19,6 +26,10 @@
   ansible.builtin.dnf:
     name: "{{ __openbao_pkg_deps['RedHat'] }}"
     state: present
+  register: __openbao_deps_dnf
+  until: __openbao_deps_dnf is succeeded
+  retries: 5
+  delay: 10
   when: ansible_facts['os_family'] == 'RedHat'
   tags: install
 
@@ -27,6 +38,10 @@
   ansible.builtin.dnf:
     name: policycoreutils-python-utils
     state: present
+  register: __openbao_selinux_tools
+  until: __openbao_selinux_tools is succeeded
+  retries: 5
+  delay: 10
   when:
     - ansible_facts['os_family'] == 'RedHat'
     - openbao_manage_selinux | bool
@@ -75,6 +90,10 @@
         owner: root
         group: root
         mode: "0644"
+      register: __openbao_gpg_download
+      until: __openbao_gpg_download is succeeded
+      retries: 5
+      delay: 10
       changed_when: false
       check_mode: false
       when: not __openbao_gpg_key_stat['stat']['exists']

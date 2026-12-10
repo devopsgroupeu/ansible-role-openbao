@@ -70,6 +70,10 @@
         url: "{{ __openbao_plugin_url }}"
         dest: "{{ __openbao_plugin_tmp['path'] }}/{{ __openbao_plugin_asset }}.tar.gz"
         mode: "0600"
+      register: __openbao_plugin_download
+      until: __openbao_plugin_download is succeeded
+      retries: 5
+      delay: 10
       tags: install
 
     - name: Download the signature of the KMS plugin archive
@@ -77,6 +81,10 @@
         url: "{{ __openbao_plugin_url }}.sig"
         dest: "{{ __openbao_plugin_tmp['path'] }}/{{ __openbao_plugin_asset }}.tar.gz.sig"
         mode: "0600"
+      register: __openbao_plugin_sig_download
+      until: __openbao_plugin_sig_download is succeeded
+      retries: 5
+      delay: 10
       when: openbao_binary_verify_gpg | bool
       tags: install
 
