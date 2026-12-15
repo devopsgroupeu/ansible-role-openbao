@@ -31,6 +31,10 @@ jobs:
         run: yamllint .
       - name: ansible-lint
         run: ansible-lint --profile production .
+      - name: Task gates
+        # Every download and package install retries a transient error, and
+        # every uri task sets use_proxy: false.
+        run: python .github/scripts/check_tasks.py
 
   molecule:
     name: molecule / ${{ matrix.scenario }} / ${{ matrix.distro }}

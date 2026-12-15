@@ -98,6 +98,10 @@
         dest: "{{ __openbao_bin_tmp['path'] }}/{{ __openbao_tarball }}"
         checksum: "{{ ('sha256:' ~ openbao_binary_checksum) if openbao_binary_checksum | length > 0 else omit }}"
         mode: "0600"
+      register: __openbao_bin_download
+      until: __openbao_bin_download is succeeded
+      retries: 5
+      delay: 10
       tags: install
 
     - name: Download checksums.txt and its signature
@@ -105,6 +109,10 @@
         url: "{{ __openbao_release_url }}/{{ item }}"
         dest: "{{ __openbao_bin_tmp['path'] }}/{{ item }}"
         mode: "0600"
+      register: __openbao_bin_sums_download
+      until: __openbao_bin_sums_download is succeeded
+      retries: 5
+      delay: 10
       loop:
         - checksums.txt
         - checksums.txt.gpgsig

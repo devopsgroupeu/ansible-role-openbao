@@ -16,6 +16,10 @@
   ansible.builtin.package:
     name: "{{ __openbao_tls_pkg_deps[ansible_facts['os_family']] }}"
     state: present
+  register: __openbao_tls_deps
+  until: __openbao_tls_deps is succeeded
+  retries: 5
+  delay: 10
   tags: tls
 
 # Built once, so the CSR and the regeneration check use the same list:

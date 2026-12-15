@@ -22,6 +22,7 @@
     url: "{{ __openbao_api_addr }}/v1/sys/seal-status"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
     status_code: 200
   register: __openbao_probe
   until: __openbao_probe is succeeded
@@ -36,6 +37,7 @@
     url: "{{ __openbao_api_addr }}/v1/sys/leader"
     validate_certs: true
     ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+    use_proxy: false
   register: __openbao_leader_probe
   failed_when: false
   check_mode: false

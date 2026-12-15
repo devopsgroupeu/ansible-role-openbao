@@ -35,7 +35,11 @@ Operator.
   the cloud seals with either method; GitHub redirects every release download
   to that host and has changed it before, objects.githubusercontent.com was
   used earlier), or to your mirrors (`openbao_binary_base_url`,
-  `openbao_seal_plugin_base_url`)
+  `openbao_seal_plugin_base_url`). Every download and package install
+  retries a failed attempt up to 5 times, 10 s apart, so a transient 5xx or
+  connection reset does not fail the run. Behind an HTTP proxy, set
+  `https_proxy` in the play's `environment:`; requests to the OpenBao API
+  never use it ([docs/INTEGRATION.md](docs/INTEGRATION.md#http-proxy))
 - **Controller:** an Ansible Vault password file for the init output (the
   output is encrypted by default)
 - **Docker (Molecule):** required for running tests locally
@@ -520,6 +524,7 @@ ansible-role-openbao/
 |-- examples/{single_node,raft_cluster,autounseal_transit,autounseal_awskms}.yml
 |   `-- inventory/openbao_cluster.yml
 |-- docs/{ARCHITECTURE,CONFIGURATION,INTEGRATION,TROUBLESHOOTING}.md
+|-- .github/scripts/check_tasks.py # CI gate: retries on downloads, no proxy for uri
 `-- .github/workflows/{ci,galaxy,pre-commit,release,release-drafter}.yml
 ```
 

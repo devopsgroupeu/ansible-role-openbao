@@ -29,6 +29,7 @@
         url: "{{ item }}/v1/sys/health?standbyok=true"
         validate_certs: true
         ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+        use_proxy: false
         status_code: 200
       loop: "{{ __openbao_member_api_addrs | reject('equalto', hostvars[__openbao_node]['__openbao_api_addr']) | list }}"
       loop_control:
@@ -79,6 +80,7 @@
         url: "{{ hostvars[__openbao_node]['__openbao_api_addr'] }}/v1/sys/seal-status"
         validate_certs: true
         ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+        use_proxy: false
         status_code: 200
       register: __openbao_restart_status
       until: __openbao_restart_status is succeeded
@@ -97,6 +99,7 @@
           key: "{{ item }}"
         validate_certs: true
         ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+        use_proxy: false
         status_code: 200
       loop: "{{ __openbao_unseal_keys[: (__openbao_unseal_threshold | int)] }}"
       loop_control:
@@ -117,6 +120,7 @@
         url: "{{ hostvars[__openbao_node]['__openbao_api_addr'] }}/v1/sys/leader"
         validate_certs: true
         ca_path: "{{ openbao_tls_ca_file if openbao_tls_enabled | bool else omit }}"
+        use_proxy: false
         status_code: 200
       register: __openbao_restart_leader
       until: >-

@@ -60,6 +60,9 @@
     update_cache: true
     allow_change_held_packages: true
   register: __openbao_pkg_apt_result
+  until: __openbao_pkg_apt_result is succeeded
+  retries: 5
+  delay: 10
   when: ansible_facts['os_family'] == 'Debian'
   tags: install
 
@@ -95,6 +98,9 @@
     disablerepo: "*"
     enablerepo: openbao
   register: __openbao_pkg_dnf_result
+  until: __openbao_pkg_dnf_result is succeeded
+  retries: 5
+  delay: 10
   when: ansible_facts['os_family'] == 'RedHat'
   tags: install
 
